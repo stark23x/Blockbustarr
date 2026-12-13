@@ -51,6 +51,16 @@ public sealed class MediarrSettings
     public string DesktopTheme { get; set; } = "System";
     public double WindowWidth { get; set; } = 1400;
     public double WindowHeight { get; set; } = 900;
+    // 2.3.0: backups
+    public bool BackupOn { get; set; }
+    public string BackupFreq { get; set; } = "daily";      // daily | weekly
+    public int BackupDay { get; set; }                     // weekly: 0 = Sunday … 6 = Saturday
+    public string BackupTime { get; set; } = "03:00";      // HH:mm, local time
+    public string BackupFolder { get; set; } = "";
+    public int BackupKeep { get; set; } = 14;
+    public DateTime? BackupLastUtc { get; set; }
+    public string? BackupLastError { get; set; }
+    public string? BackupLastFile { get; set; }
 }
 
 public interface ISecretProtector
@@ -114,6 +124,23 @@ public sealed class SettingsStore
             File.Move(tmp, _file, true);
             Current = copy;
         }
+    }
+
+    /// <summary>Restore settings from a backup. Keeps this PC's backup schedule, certificate and window size, and keeps the
+    /// current key/token when the backup's copy can't be read (it was encrypted for another Windows account).</summary>
+    public void RestoreFrom(MediarrSettings b)
+    {
+        Update(cur =>
+        {
+            string Keep(string backup, string current) => !string.IsNullOrEmpty(backup) && _p.Unprotect(backup).Length > 0 ? backup : current;
+            var plex = Keep(b.PlexTokenProtected, cur.PlexTokenProtected); var tmdb = Keep(b.TmdbKeyProtected, cur.TmdbKeyProtected);
+            var tvdb = Keep(b.TvdbKeyProtected, cur.TvdbKeyProtected); var pin = Keep(b.TvdbPinProtected, cur.TvdbPinProtected);
+            cur.PlexUrl = b.PlexUrl; cur.PathMaps = b.PathMaps; cur.ExcludedLibraries = b.ExcludedLibraries;
+            cur.PlexTokenProtected = plex; cur.TmdbKeyProtected = tmdb; cur.TvdbKeyProtected = tvdb; cur.TvdbPinProtected = pin;
+            cur.LanEnabled = b.LanEnabled; cur.PasswordHash = b.PasswordHash ?? cur.PasswordHash; cur.RefreshHours = b.RefreshHours;
+            cur.RememberDays = b.RememberDays; cur.EpisodeSource = b.EpisodeSource; cur.MovieMissingAfterDays = b.MovieMissingAfterDays;
+            cur.KeepInTray = b.KeepInTray; cur.DesktopTheme = b.DesktopTheme;
+        });
     }
 
     public string PlexToken => _p.Unprotect(Current.PlexTokenProtected);

@@ -39,7 +39,8 @@ public sealed class ShowRec
     public bool NotInPlex { get; set; }                 // 2.1.0: kept after its files left Plex, or added by hand
     public bool AddedByHand { get; set; }               // 2.1.0: added with "Add a show" (key starts with "added-")
     public string? PosterUrl { get; set; }              // poster for shows added by hand (/img/tvmaze|tmdb|tvdb/…)
-    public string? HwAir { get; set; }                  // air date of the newest episode ever seen in Plex (Watch and delete)
+    public string? HwAir { get; set; }
+    public string? ConfirmedSig { get; set; }           // 2.3.0: mirror of LibraryData.ConfirmedMatches["show:key"]                  // air date of the newest episode ever seen in Plex (Watch and delete)
     public Dictionary<string, string>? Covered { get; set; }  // copy of LibraryData.CoveredEps for this show ("S:E" → label)       // IMDb episodes with no season/episode number (shown, not counted)  // the show's folders as Plex sees them (Plex Location)                // copy of LibraryData.ShowMatchBy for this show, kept in sync by LibraryStore
 }
 
@@ -63,6 +64,17 @@ public sealed class HaveEp
     public int Files { get; set; }                      // number of files (Plex "versions")
     public List<string>? Parts { get; set; }            // Plex part ids, to spot one file covering several episodes
     public List<string>? Paths { get; set; }            // the files, as Plex sees them
+    public List<FileRec>? Fl { get; set; }              // 2.3.0: each file with its size, resolution and codec (Advanced search)
+    public long? AddedAt { get; set; }                  // Plex addedAt (unix seconds)
+}
+
+/// <summary>One video file as Plex sees it (2.3.0, for Advanced search).</summary>
+public sealed class FileRec
+{
+    public string P { get; set; } = "";                 // path
+    public long Sz { get; set; }                        // bytes
+    public string? R { get; set; }                      // resolution label
+    public string? C { get; set; }                      // video codec label
 }
 
 /// <summary>A match the user picked by hand. Overrides the automatic lookup.</summary>
@@ -88,6 +100,8 @@ public sealed class MovieRec
     public string? Codec { get; set; }                  // video codec of that version: HEVC, H.264, AV1, …
     public int Files { get; set; }                      // number of versions/files Plex has for the movie
     public string? Hdr { get; set; }                    // "DV · HDR10", "HDR10", "HDR10+", "HLG", "DV" or null
+    public List<FileRec>? Fl { get; set; }              // 2.3.0: each file (Advanced search)
+    public string? ConfirmedSig { get; set; }           // 2.3.0: mirror of LibraryData.ConfirmedMatches["movie:key"]
     public string? HdrSig { get; set; }                 // part ids + sizes when Hdr was last worked out
     public int? CollectionId { get; set; }
     public DateTime? MetaFetchedUtc { get; set; }
@@ -139,7 +153,8 @@ public sealed class LibraryData
     public Dictionary<string, string> ShowOrders { get; set; } = new();
     public List<WatchItem> Watching { get; set; } = new();          // "Watch for this" from Coming Soon
     public HashSet<string> UpcomingHidden { get; set; } = new();    // "movie:123" / "tv:456" marked Not interested
-    public UpcomingPrefs UpcomingPrefs { get; set; } = new();     // show key → TVDB order chosen by the user (official, dvd, absolute, alternate, regional)
+    public UpcomingPrefs UpcomingPrefs { get; set; } = new();
+    public Dictionary<string, string> ConfirmedMatches { get; set; } = new();   // "show:key" / "movie:key" → match you said is right     // show key → TVDB order chosen by the user (official, dvd, absolute, alternate, regional)
 }
 
 /// <summary>How a show counts missing episodes. all: every aired episode. recent: only episodes that aired in the last Days days.

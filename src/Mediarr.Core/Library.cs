@@ -43,7 +43,9 @@ public sealed class LibraryStore
             next.ShowOrders = new(_data.ShowOrders);
             next.ShowMatchBy = new(_data.ShowMatchBy);
             next.CoveredEps = _data.CoveredEps.ToDictionary(k => k.Key, v => new Dictionary<string, CoverRef>(v.Value));
-            foreach (var sh in next.Shows) { sh.MatchBy = next.ShowMatchBy.GetValueOrDefault(sh.Key); sh.Covered = CoveredLabels(next, sh.Key); }
+            next.ConfirmedMatches = new(_data.ConfirmedMatches);
+            foreach (var sh in next.Shows) { sh.MatchBy = next.ShowMatchBy.GetValueOrDefault(sh.Key); sh.Covered = CoveredLabels(next, sh.Key); sh.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("show:" + sh.Key); }
+            foreach (var mv in next.Movies) mv.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("movie:" + mv.Key);
             next.UnmonitoredSeasons = _data.UnmonitoredSeasons.ToDictionary(k => k.Key, v => new HashSet<int>(v.Value));
             next.IgnoredMovies = _data.IgnoredMovies.ToDictionary(k => k.Key, v => new HashSet<int>(v.Value));
             next.Watching = _data.Watching.ToList();
@@ -97,6 +99,7 @@ public sealed class LibraryStore
     public void UpdateMovie(MovieRec rec, CollectionRec? col) => Mutate(d =>
     {
         var i = d.Movies.FindIndex(x => x.Key == rec.Key);
+        rec.ConfirmedSig = d.ConfirmedMatches.GetValueOrDefault("movie:" + rec.Key);
         if (i >= 0) d.Movies[i] = rec;
         if (col != null) d.Collections[col.Id] = col;
     });
@@ -109,6 +112,7 @@ public sealed class LibraryStore
         var i = d.Shows.FindIndex(x => x.Key == rec.Key);
         rec.MatchBy = d.ShowMatchBy.GetValueOrDefault(rec.Key);
         rec.Covered = CoveredLabels(d, rec.Key);
+        rec.ConfirmedSig = d.ConfirmedMatches.GetValueOrDefault("show:" + rec.Key);
         BumpHw(rec);
         if (i >= 0) d.Shows[i] = rec;
     });
@@ -127,6 +131,7 @@ public sealed class LibraryStore
         if (d.UnmonitoredShows.Remove(from)) d.UnmonitoredShows.Add(to);
         Move(d.ShowModes, from, to); Move(d.ShowMatches, from, to); Move(d.UnmonitoredSeasons, from, to);
         Move(d.ShowMatchBy, from, to); Move(d.ShowOrders, from, to); Move(d.CoveredEps, from, to);
+        Move(d.ConfirmedMatches, "show:" + from, "show:" + to);
         foreach (var m in d.CoveredEps.Values) foreach (var c in m.Values) if (c.Show == from) c.Show = to;
     }
     public void RekeyShow(string from, string to) => Mutate(d => { Rekey(d, from, to); d.Shows.RemoveAll(x => x.Key == from); });
@@ -136,7 +141,16 @@ public sealed class LibraryStore
     {
         d.Shows.RemoveAll(x => x.Key == key);
         d.UnmonitoredShows.Remove(key); d.ShowModes.Remove(key); d.ShowMatches.Remove(key); d.UnmonitoredSeasons.Remove(key);
-        d.ShowMatchBy.Remove(key); d.ShowOrders.Remove(key); d.CoveredEps.Remove(key);
+        d.ShowMatchBy.Remove(key); d.ShowOrders.Remove(key); d.CoveredEps.Remove(key); d.ConfirmedMatches.Remove("show:" + key);
+    });
+
+    /// <summary>"This match is right": remember the current match (sig) so its warning stays hidden; null forgets it.</summary>
+    public void SetConfirmed(bool movie, string key, string? sig) => Mutate(d =>
+    {
+        var k = (movie ? "movie:" : "show:") + key;
+        if (sig == null) d.ConfirmedMatches.Remove(k); else d.ConfirmedMatches[k] = sig;
+        if (movie) foreach (var m in d.Movies.Where(x => x.Key == key)) m.ConfirmedSig = sig;
+        else foreach (var s in d.Shows.Where(x => x.Key == key)) s.ConfirmedSig = sig;
     });
 
     public void AddShow(ShowRec rec, MatchRef match, TrackMode? mode) => Mutate(d =>
@@ -144,6 +158,9 @@ public sealed class LibraryStore
         d.Shows.Add(rec); d.ShowMatches[rec.Key] = match;
         if (mode != null) d.ShowModes[rec.Key] = mode;
     });
+
+    /// <summary>Put a show record back in (after RekeyShow moved its settings to Plex's new key).</summary>
+    public void AddShowRec(ShowRec rec) => Mutate(d => { d.Shows.RemoveAll(x => x.Key == rec.Key); d.Shows.Add(rec); });
 
     public void SetMovieIgnored(int collection, int tmdbId, bool ignored) => Mutate(d =>
     {
@@ -174,6 +191,13 @@ public sealed class LibraryStore
     public void SetUpcomingPrefs(UpcomingPrefs p) => Mutate(d => d.UpcomingPrefs = p);
 
     public void SetCollectionMonitored(int id, bool on) => Mutate(d => { if (on) d.UnmonitoredCollections.Remove(id); else d.UnmonitoredCollections.Add(id); });
+
+    /// <summary>Replace everything with a backup's library (choices included). A refresh afterwards brings it up to date with Plex.</summary>
+    public void Restore(LibraryData d)
+    {
+        lock (_lock) { _data = d; Save(d); }
+        Changed?.Invoke();
+    }
 
     void Mutate(Action<LibraryData> a)
     {
@@ -425,7 +449,9 @@ public sealed class Refresher
                    S = J.Int(e, "parentIndex")!.Value, E = J.Int(e, "index")!.Value, Air = J.Date(J.Str(e, "originallyAvailableAt")),
                    Res = PlexClient.BestResolution(e), Size = parts.Sum(p => p.Size), Files = J.Arr(e, "Media").Count(),
                    Parts = parts.Count > 0 ? parts.Select(p => p.Key).ToList() : null,
-                   Paths = FilesOf(e) is { Count: > 0 } f ? f : null
+                   Paths = FilesOf(e) is { Count: > 0 } f ? f : null,
+                   Fl = PlexClient.FileList(e) is { Count: > 0 } fl ? fl : null,
+                   AddedAt = e["addedAt"] is JsonValue av && av.TryGetValue<long>(out var at) ? at : null
                };
            }).ToList();
 
@@ -489,6 +515,7 @@ public sealed class Refresher
         rec.Res = PlexClient.BestResolution(m);
         rec.Codec = PlexClient.CodecLabel(J.Str(best, "videoCodec"));
         rec.Files = J.Arr(m, "Media").Count();
+        rec.Fl = PlexClient.FileList(m) is { Count: > 0 } fl ? fl : null;
         var sig = MovieFileSig(m);
         if (rec.HdrSig == sig) return;
         rec.Hdr = null;
@@ -575,14 +602,32 @@ public sealed class Refresher
             var d = LibraryStore.Clone(_store.Data);
             var s = d.Shows.FirstOrDefault(x => x.Key == key);
             if (s == null) return "not found";
+            var startKey = key;
+            var plex = new PlexClient(_http, cfg.PlexUrl, token);
             if (s.NotInPlex)
             {
-                var (tv0, tm0) = Clients();
-                await FetchShowAsync(s, d, cfg, tv0, tm0, ct);
-                _store.UpdateShow(s);
-                return "ok";
+                // 2.3.0: a kept show (files watched and deleted, or added by hand) may be back in Plex, maybe under a new key.
+                var (back, secTitle) = await FindShowInPlexAsync(plex, s, cfg, ct);
+                if (back == null)
+                {
+                    var (tv0, tm0) = Clients();
+                    await FetchShowAsync(s, d, cfg, tv0, tm0, ct);
+                    _store.UpdateShow(s);
+                    return "ok";
+                }
+                var newKey = J.Str(back, "ratingKey")!;
+                if (newKey != key)
+                {
+                    if (d.Shows.Any(x => x.Key == newKey))
+                        return $"Plex has this show as {d.Shows.First(x => x.Key == newKey).Title}, which is already in Blockbustarr. Open that one instead.";
+                    _store.RekeyShow(key, newKey);
+                    LibraryStore.Rekey(d, key, newKey);
+                    s.Key = newKey; key = newKey;
+                    _store.AddShowRec(s);
+                }
+                s.Library = secTitle!;
+                _log.Write($"{s.Title} is back in Plex; kept its settings.");
             }
-            var plex = new PlexClient(_http, cfg.PlexUrl, token);
             var meta = J.Arr(await plex.GetAsync($"/library/metadata/{Uri.EscapeDataString(key)}?includeGuids=1", ct), "Metadata").FirstOrDefault();
             if (meta == null) return "Plex no longer has this show. Run a full refresh to remove it.";
             var leaves = await plex.PagedAsync($"/library/metadata/{Uri.EscapeDataString(key)}/allLeaves", ct);
@@ -593,12 +638,25 @@ public sealed class Refresher
             if (tmdb.Enabled && s.TmdbId == null) try { s.TmdbId = await tmdb.FindTvAsync(s.Ids, ct); s.TmdbTried = true; } catch { }
             _store.UpdateShow(s);
             _log.Write($"Refreshed show {s.Title}: {s.Have.Count} episodes in Plex, {s.Episodes.Count} on {s.Source}");
-            return "ok";
+            return key == startKey ? "ok" : "moved:" + key;
         }
         catch (UnauthorizedAccessException e) { return e.Message; }
         catch (OperationCanceledException) { return "Stopped."; }
         catch (Exception e) { _log.Write("Show refresh failed: " + e); return e.GetBaseException().Message; }
         finally { _one.Release(); }
+    }
+
+    /// <summary>2.3.0: look through the included TV libraries for a kept show (by its TVDB/TMDB/IMDb ids).</summary>
+    async Task<(JsonNode? item, string? section)> FindShowInPlexAsync(PlexClient plex, ShowRec s, MediarrSettings cfg, CancellationToken ct)
+    {
+        var excluded = cfg.ExcludedLibraries.ToHashSet();
+        foreach (var sec in (await plex.SectionsAsync(ct)).Where(x => x.Type == "show" && !excluded.Contains(x.Key)))
+            foreach (var m in await plex.PagedAsync($"/library/sections/{sec.Key}/all?type=2&includeGuids=1", ct))
+            {
+                if (J.Str(m, "ratingKey") is not { Length: > 0 }) continue;
+                if (SameShow(new ShowRec { Ids = PlexClient.Guids(m) }, s, null!)) return (m, sec.Title);
+            }
+        return (null, null);
     }
 
     static string MovieMatchKey(MovieRec m, LibraryData d) =>

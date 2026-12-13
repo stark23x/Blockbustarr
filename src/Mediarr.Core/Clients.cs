@@ -135,6 +135,15 @@ public sealed class PlexClient
          .Select(p => (J.Str(p, "id") ?? J.Str(p, "file") ?? "", p["size"] is JsonValue v && v.TryGetValue<long>(out var sz) ? sz : 0L))
          .Where(x => x.Item1 != "");
 
+    /// <summary>Every file of an item with its own size, resolution and codec.</summary>
+    public static List<FileRec> FileList(JsonNode n) =>
+        J.Arr(n, "Media").SelectMany(m => J.Arr(m, "Part").Select(p => new FileRec
+        {
+            P = J.Str(p, "file") ?? "", Sz = p["size"] is JsonValue v && v.TryGetValue<long>(out var sz) ? sz : 0L,
+            R = BestResolution(new JsonObject { ["Media"] = new JsonArray(new JsonObject { ["videoResolution"] = J.Str(m, "videoResolution") }) }),
+            C = CodecLabel(J.Str(m, "videoCodec"))
+        })).Where(f => f.P.Length > 0).DistinctBy(f => f.P).ToList();
+
     /// <summary>Plex videoResolution ("4k", "1080", "720", "576", "480", "sd") as a label, best of all versions.</summary>
     public static string? BestResolution(JsonNode n)
     {

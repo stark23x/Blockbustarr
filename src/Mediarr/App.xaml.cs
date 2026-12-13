@@ -200,6 +200,31 @@ public sealed class WinBridge : IHostBridge
         catch { return false; }
     }
 
+    public bool ShowFile(string path)
+    {
+        try
+        {
+            if (!System.IO.File.Exists(path)) return false;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { "/select," + path }, UseShellExecute = false });
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Windows folder picker, shown over the Blockbustarr window.</summary>
+    public Task<string?> PickFolderAsync(string? start) =>
+        System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            using var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = "Choose where Blockbustarr saves its backups", UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            if (!string.IsNullOrWhiteSpace(start) && System.IO.Directory.Exists(start)) dlg.InitialDirectory = start;
+            var owner = System.Windows.Application.Current.MainWindow;
+            var handle = owner != null ? new System.Windows.Interop.WindowInteropHelper(owner).Handle : IntPtr.Zero;
+            var res = handle != IntPtr.Zero ? dlg.ShowDialog(new Win32Owner(handle)) : dlg.ShowDialog();
+            return res == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : (string?)null;
+        }).Task;
+
+    sealed class Win32Owner : System.Windows.Forms.IWin32Window { public Win32Owner(IntPtr h) => Handle = h; public IntPtr Handle { get; } }
+
     public static void Open(string url)
     {
         if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return;

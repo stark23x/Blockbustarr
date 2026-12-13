@@ -109,13 +109,13 @@ foreach (var (id, n) in owned.Select((id, n) => (id, n)))
         {
             // 1.11.0: Dolby Vision with HDR10 fallback, plain 1080p H.264, and 4K HDR10
             0 => new JsonObject { ["videoResolution"] = "4k", ["videoCodec"] = "hevc", ["videoProfile"] = "main 10",
-                ["Part"] = new JsonArray(new JsonObject { ["id"] = 90000 + n, ["size"] = (n + 1) * 2_000_000_000L,
+                ["Part"] = new JsonArray(new JsonObject { ["id"] = 90000 + n, ["size"] = (n + 1) * 2_000_000_000L, ["file"] = $"W:\\Movies\\{titles[id].Title}\\{titles[id].Title}" + (n == 4 ? ".avi" : ".mkv"),
                     ["Stream"] = new JsonArray(new JsonObject { ["streamType"] = 1, ["DOVIPresent"] = true, ["colorTrc"] = "smpte2084" }) }) },
             1 => new JsonObject { ["videoResolution"] = "1080", ["videoCodec"] = "h264", ["videoProfile"] = "high",
-                ["Part"] = new JsonArray(new JsonObject { ["id"] = 90000 + n, ["size"] = (n + 1) * 2_000_000_000L,
+                ["Part"] = new JsonArray(new JsonObject { ["id"] = 90000 + n, ["size"] = (n + 1) * 2_000_000_000L, ["file"] = $"W:\\Movies\\{titles[id].Title}\\{titles[id].Title}" + (n == 4 ? ".avi" : ".mkv"),
                     ["Stream"] = new JsonArray(new JsonObject { ["streamType"] = 1, ["colorTrc"] = "bt709" }) }) },
             _ => new JsonObject { ["videoResolution"] = "4k", ["videoCodec"] = "hevc", ["videoProfile"] = "main 10",
-                ["Part"] = new JsonArray(new JsonObject { ["id"] = 90000 + n, ["size"] = (n + 1) * 2_000_000_000L,
+                ["Part"] = new JsonArray(new JsonObject { ["id"] = 90000 + n, ["size"] = (n + 1) * 2_000_000_000L, ["file"] = $"W:\\Movies\\{titles[id].Title}\\{titles[id].Title}" + (n == 4 ? ".avi" : ".mkv"),
                     ["Stream"] = new JsonArray(new JsonObject { ["streamType"] = 1, ["colorTrc"] = "smpte2084" }) }) }
         }) });
 plexMovies.Add(new JsonObject { ["ratingKey"] = "5999", ["title"] = "Home Video 2003", ["year"] = 2003, ["Guid"] = new JsonArray() });
@@ -830,13 +830,29 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     await FullRefresh();
     Check(lib.Data.Shows.Any(x => x.Key == "2003" && !x.NotInPlex) && !lib.Data.Shows.Any(x => x.Key == "1003"), "back in Plex: picked up under its new key, old entry gone");
     Check(lib.Data.ShowModes.TryGetValue("2003", out var km2) && km2.Mode == "watchdelete" && lib.Data.UnmonitoredSeasons.TryGetValue("2003", out var off2) && off2.Contains(99), "its settings moved across");
-    // put things back as they were for the tests after this
-    await lan.SendAsync(Post(lanBase + "/api/shows/2003/tracking", new { mode = "all" }));
-    await lan.SendAsync(Post(lanBase + "/api/shows/2003/seasons", new { seasons = new[] { 99 }, monitored = true }));
+    // 2.3.0: a kept show's own Refresh looks in Plex too (no full refresh needed)
     plexShows.Remove(nShow); foreach (var e in plexEps.Where(e => e!["grandparentRatingKey"]!.ToString() == "2003").ToList()) plexEps.Remove(e);
+    await FullRefresh();
+    Check(lib.Data.Shows.Any(x => x.Key == "2003" && x.NotInPlex), "gone again: kept");
+    var rr0 = await lan.SendAsync(Post(lanBase + "/api/shows/2003/refresh", new { }));
+    var rj0 = (await rr0.Content.ReadFromJsonAsync<JsonObject>())!;
+    Check(rr0.IsSuccessStatusCode && rj0["key"] == null && lib.Data.Shows.Any(x => x.Key == "2003" && x.NotInPlex), "show Refresh with nothing in Plex: episode list only, still kept");
+    var nShow3 = rShow.DeepClone().AsObject(); nShow3["ratingKey"] = "3003"; plexShows.Add(nShow3);
+    foreach (var e in rEps) { var c3 = e!.DeepClone().AsObject(); c3["grandparentRatingKey"] = "3003"; plexEps.Add(c3); }
+    var rr3 = await lan.SendAsync(Post(lanBase + "/api/shows/2003/refresh", new { }));
+    var rj3 = (await rr3.Content.ReadFromJsonAsync<JsonObject>())!;
+    var s3 = lib.Data.Shows.FirstOrDefault(x => x.Key == "3003");
+    Check(rr3.IsSuccessStatusCode && rj3["key"]?.ToString() == "3003", "show Refresh finds it in Plex under its new key");
+    Check(s3 != null && !s3.NotInPlex && s3.Have.Count > 0 && s3.Library != "" && !lib.Data.Shows.Any(x => x.Key == "2003"), $"files read, old entry gone ({s3?.Have.Count} episodes)");
+    Check(lib.Data.ShowModes.TryGetValue("3003", out var km3) && km3.Mode == "watchdelete" && lib.Data.UnmonitoredSeasons.TryGetValue("3003", out var off3) && off3.Contains(99), "its settings moved across on a show Refresh");
+    Check((await lan.GetAsync(lanBase + "/api/shows/3003")).IsSuccessStatusCode && (await lan.GetAsync(lanBase + "/api/shows/2003")).StatusCode == HttpStatusCode.NotFound, "show page under the new key");
+    // put things back as they were for the tests after this
+    await lan.SendAsync(Post(lanBase + "/api/shows/3003/tracking", new { mode = "all" }));
+    await lan.SendAsync(Post(lanBase + "/api/shows/3003/seasons", new { seasons = new[] { 99 }, monitored = true }));
+    plexShows.Remove(nShow3); foreach (var e in plexEps.Where(e => e!["grandparentRatingKey"]!.ToString() == "3003").ToList()) plexEps.Remove(e);
     plexShows.Add(rShow); foreach (var e in rEps) plexEps.Add(e);
     await FullRefresh();
-    Check(lib.Data.Shows.Any(x => x.Key == "1003" && !x.NotInPlex) && !lib.Data.Shows.Any(x => x.Key == "2003"), "and back again");
+    Check(lib.Data.Shows.Any(x => x.Key == "1003" && !x.NotInPlex) && !lib.Data.Shows.Any(x => x.Key is "2003" or "3003"), "and back again");
     lib.SetShowTracking("1003", "all", 7);
 
     // Add a show (one that's not in Plex)
@@ -905,6 +921,92 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     Check(wr.IsSuccessStatusCode && wi != null && wi.Digital == Ahead(60) && wi.Theatrical == Ahead(20), "Watch for this from a movie page");
     await lan.SendAsync(Post(lanBase + "/api/upcoming/watch", new { kind = "movie", id = 900001, on = false }));
     Check(!lib.Data.Watching.Any(), "and stop watching");
+}
+// ---------- 2.3.0: "This match is right", backups, Advanced search
+{
+    // confirm a match
+    var cs = LibraryStore.Clone(lib.Data).Shows.First(x => x.Key == "1002"); var origTitle = cs.SourceTitle; var origYear = cs.SourceYear;
+    cs.SourceTitle = "Something Else Entirely"; cs.SourceYear = 1901; lib.UpdateShow(cs);
+    async Task<JsonObject> Sum(string k) => (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/shows/" + k))!["summary"]!.AsObject();
+    Check((await Sum("1002"))["suspect"]!.GetValue<bool>(), "a doubtful match warns");
+    Check((await lan.SendAsync(Post(lanBase + "/api/shows/1002/confirm", new { on = true }))).IsSuccessStatusCode, "This match is right");
+    var cj = await Sum("1002");
+    Check(!cj["suspect"]!.GetValue<bool>() && cj["confirmed"]!.GetValue<bool>() && lib.Data.ConfirmedMatches["show:1002"] == Analysis.MatchSig(cs), "warning gone, confirmation remembered");
+    lib.Publish(LibraryStore.Clone(lib.Data));
+    Check(!(await Sum("1002"))["suspect"]!.GetValue<bool>(), "kept across a refresh");
+    var cs2 = LibraryStore.Clone(lib.Data).Shows.First(x => x.Key == "1002"); var origId = cs2.SourceId; cs2.SourceId = "999999"; lib.UpdateShow(cs2);
+    Check((await Sum("1002"))["suspect"]!.GetValue<bool>(), "a different match can warn again");
+    cs2.SourceId = origId; lib.UpdateShow(cs2);
+    await lan.SendAsync(Post(lanBase + "/api/shows/1002/confirm", new { on = false }));
+    Check((await Sum("1002"))["suspect"]!.GetValue<bool>() && !lib.Data.ConfirmedMatches.ContainsKey("show:1002"), "Undo");
+    cs2.SourceTitle = origTitle; cs2.SourceYear = origYear; lib.UpdateShow(cs2);
+    var mv23 = LibraryStore.Clone(lib.Data).Movies.First(x => x.TmdbId != null);
+    Check((await lan.SendAsync(Post(lanBase + $"/api/movies/{mv23.Key}/confirm", new { on = true }))).IsSuccessStatusCode && lib.Data.ConfirmedMatches.ContainsKey("movie:" + mv23.Key), "movies too");
+    await lan.SendAsync(Post(lanBase + $"/api/movies/{mv23.Key}/confirm", new { on = false }));
+
+    // backups
+    var bdir = Path.Combine(Path.GetTempPath(), "bb-backups-" + Guid.NewGuid().ToString("N")[..8]);
+    var L = server.LocalBaseUrl;
+    Check((await lan.GetAsync(lanBase + "/api/backup")).StatusCode == HttpStatusCode.Forbidden, "backups: Blockbustarr window only");
+    Check((await local.SendAsync(Post(L + "/api/backup/settings", new { time = "25:00" }))).StatusCode == HttpStatusCode.BadRequest, "bad time refused");
+    Check((await local.SendAsync(Post(L + "/api/backup/settings", new { folder = "relative\\path" }))).StatusCode == HttpStatusCode.BadRequest, "relative folder refused");
+    var bs = await (await local.SendAsync(Post(L + "/api/backup/settings", new { on = true, freq = "daily", time = "03:00", folder = bdir, keep = 2 }))).Content.ReadFromJsonAsync<JsonObject>();
+    Check(bs!["on"]!.GetValue<bool>() && bs["folder"]!.ToString() == bdir && bs["next"] != null, "backup settings saved");
+    Check(!server.Backups.Due(DateTime.Now), "a new schedule doesn't fire straight away");
+    var bn = await (await local.SendAsync(Post(L + "/api/backup/now", new { }))).Content.ReadFromJsonAsync<JsonObject>();
+    var bfile = Path.Combine(bdir, bn!["name"]!.ToString());
+    using (var z = System.IO.Compression.ZipFile.OpenRead(bfile))
+        Check(z.GetEntry("library.json") != null && z.GetEntry("settings.json") != null, "Back up now: zip with your choices and settings");
+    settings.Update(x => x.BackupLastUtc = DateTime.UtcNow.AddDays(-3));
+    Check(server.Backups.Due(DateTime.Now), "missed backup is due");
+    await server.Backups.CheckAsync(DateTime.Now);
+    Check(!server.Backups.Due(DateTime.Now) && settings.Current.BackupLastError == null, "missed backup runs at the next check");
+    await server.Backups.RunAsync("test");
+    var blist = (await local.GetFromJsonAsync<JsonObject>(L + "/api/backup"))!["files"]!.AsArray();
+    Check(blist.Count == 2, "keeps the newest 2: " + blist.Count);
+    var wk = new MediarrSettings { BackupFreq = "weekly", BackupDay = 0, BackupTime = "03:00" };
+    var slot = BackupService.LastSlot(wk, new DateTime(2026, 12, 16, 12, 0, 0));
+    Check(slot == new DateTime(2026, 12, 13, 3, 0, 0) && BackupService.NextSlot(wk, new DateTime(2026, 12, 16, 12, 0, 0)) == new DateTime(2026, 12, 20, 3, 0, 0), "weekly schedule (Sundays 3 AM)");
+    Check(BackupService.LastSlot(new MediarrSettings { BackupTime = "03:00" }, new DateTime(2026, 12, 16, 2, 0, 0)) == new DateTime(2026, 12, 15, 3, 0, 0), "daily schedule before today's time");
+    // restore puts choices back
+    var newest = blist[0]!["name"]!.ToString();
+    lib.SetShowMonitored("1004", false);
+    Check(lib.Data.UnmonitoredShows.Contains("1004"), "(changed a choice)");
+    Check((await local.SendAsync(Post(L + "/api/backup/restore", new { name = "../../etc/passwd" }))).StatusCode == HttpStatusCode.BadRequest, "restore only takes backup names");
+    var rr = await local.SendAsync(Post(L + "/api/backup/restore", new { name = newest }));
+    Check(rr.IsSuccessStatusCode && !lib.Data.UnmonitoredShows.Contains("1004"), "Restore puts your choices back");
+    async Task Idle23() { await Task.Delay(300); for (int i = 0; i < 300 && (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status"))!["refresh"]!["running"]!.GetValue<bool>(); i++) await Task.Delay(100); }
+    await Idle23();
+    await local.SendAsync(Post(L + "/api/backup/settings", new { on = false, folder = "" }));
+    try { Directory.Delete(bdir, true); } catch { }
+
+    // Advanced search
+    await lan.SendAsync(Post(lanBase + "/api/refresh", new { })); await Idle23();
+    var fa = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?per=200"))!;
+    var ftotal = fa["total"]!.GetValue<int>();
+    var tvN = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?kind=tv"))!["total"]!.GetValue<int>();
+    var mvN = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?kind=movie"))!["total"]!.GetValue<int>();
+    Check(ftotal > 0 && tvN > 0 && mvN > 0 && tvN + mvN == ftotal && !fa["needsRefresh"]!.GetValue<bool>(), $"one row per file: {tvN} TV + {mvN} movie files");
+    var ext0 = fa["facets"]!["ext"]!.AsArray()[0]!;
+    var byExt = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?ext=" + ext0["value"]))!;
+    Check(byExt["total"]!.GetValue<int>() == ext0["count"]!.GetValue<int>() && byExt["rows"]!.AsArray().All(r => r!["ext"]!.ToString() == ext0["value"]!.ToString()), "file type filter (." + ext0["value"] + ")");
+    var sizes = fa["rows"]!.AsArray().Select(r => r!["size"]!.GetValue<long>()).Where(x => x > 0).OrderBy(x => x).ToList();
+    var mid = sizes[sizes.Count / 2];
+    var small23 = (await lan.GetFromJsonAsync<JsonObject>(lanBase + $"/api/files?max={mid}"))!["rows"]!.AsArray();
+    var big23 = (await lan.GetFromJsonAsync<JsonObject>(lanBase + $"/api/files?min={mid}"))!["rows"]!.AsArray();
+    Check(small23.All(r => r!["size"]!.GetValue<long>() <= mid && r["size"]!.GetValue<long>() > 0) && big23.All(r => r!["size"]!.GetValue<long>() >= mid), "size filters");
+    var sorted = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?sort=size&dir=desc&per=20"))!["rows"]!.AsArray().Select(r => r!["size"]!.GetValue<long>()).ToList();
+    Check(sorted.SequenceEqual(sorted.OrderByDescending(x => x)), "sort by size");
+    Check((await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?q=zzzz-no-such-file"))!["total"]!.GetValue<int>() == 0, "name filter");
+    Check((await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?unusual=any"))!["total"] != null, "unusual filter runs");
+    var ptxt = await lan.GetStringAsync(lanBase + "/api/files?kind=movie&format=paths");
+    Check(ptxt.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length == mvN, "Copy paths gives every matching file");
+    var csvR = await lan.GetAsync(lanBase + "/api/files?format=csv");
+    var csvT = await csvR.Content.ReadAsStringAsync();
+    Check(csvR.Content.Headers.ContentType!.MediaType == "text/csv" && csvT.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length == ftotal + 1, "CSV export");
+    var aPath = fa["rows"]!.AsArray()[0]!["path"]!.ToString();
+    Check((await lan.SendAsync(Post(lanBase + "/api/files/open", new { path = aPath }))).StatusCode == HttpStatusCode.Forbidden, "open folder: window only");
+    Check((await local.SendAsync(Post(L + "/api/files/open", new { path = "C:\\Windows\\win.ini" }))).StatusCode == HttpStatusCode.NotFound, "open folder only for files in the library");
 }
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();
@@ -1011,6 +1113,7 @@ if (!serve)
 Console.WriteLine($"\n{passes} passed, {fails} failed");
 if (serve)
 {
+    { var ds = LibraryStore.Clone(lib.Data).Shows.First(x => x.Key == "1002"); ds.SourceTitle = "Silo (Documentary)"; ds.SourceYear = 1998; lib.UpdateShow(ds); }   // a doubtful match to look at
     File.WriteAllText("/tmp/mediarr-launch.txt", server.NewLaunchUrl() + "\n" + server.NewLaunchUrl("/#/settings") + "\n");
     Console.WriteLine("Serving. Window: " + server.LocalBaseUrl + "  Network: " + lanBase);
     await Task.Delay(Timeout.Infinite);

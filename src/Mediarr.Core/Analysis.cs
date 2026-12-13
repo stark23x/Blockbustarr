@@ -168,8 +168,13 @@ public static class Analysis
     }
 
     /// <summary>True when the matched show's name or year doesn't look like Plex's — worth a second look.</summary>
-    public static bool Suspect(ShowRec s) => Suspect(s.Title, s.Year, s.SourceTitle, s.SourceYear);
-    public static bool Suspect(MovieRec m) => Suspect(m.Title, m.Year, m.SourceTitle, m.SourceYear);
+    public static bool Suspect(ShowRec s) => Suspect(s.Title, s.Year, s.SourceTitle, s.SourceYear) && !Confirmed(s);
+    public static bool Suspect(MovieRec m) => Suspect(m.Title, m.Year, m.SourceTitle, m.SourceYear) && !Confirmed(m);
+    /// <summary>What the current match is, so "This match is right" only covers this match (a new match can warn again).</summary>
+    public static string? MatchSig(ShowRec s) => s.SourceId == null ? null : $"{s.Source}:{s.SourceId}";
+    public static string? MatchSig(MovieRec m) => m.TmdbId == null ? null : $"tmdb:{m.TmdbId}";
+    public static bool Confirmed(ShowRec s) => s.ConfirmedSig != null && s.ConfirmedSig == MatchSig(s);
+    public static bool Confirmed(MovieRec m) => m.ConfirmedSig != null && m.ConfirmedSig == MatchSig(m);
 
     static bool Suspect(string title, int? year, string? srcTitle, int? srcYear)
     {
@@ -209,7 +214,7 @@ public static class Analysis
             wdHistory = s.HwAir != null,
             watchedThrough = mode?.Mode == "watchdelete" ? (s.HwAir ?? (mode.From is string f && DateOnly.TryParse(f, out var fd) ? fd.AddDays(-1).ToString("yyyy-MM-dd") : null)) : null, error = s.MetaError, tracking = ModeJson(mode),
             added = s.AddedAt, size = s.SizeBytes, imdb = s.ImdbId, tmdb = s.TmdbId,
-            seasonsOff = off?.Count ?? 0, sourceId = s.SourceId, plexOrdering = s.PlexOrdering, sourceTitle = s.SourceTitle, sourceYear = s.SourceYear, manual, suspect = !manual && Suspect(s),
+            seasonsOff = off?.Count ?? 0, sourceId = s.SourceId, plexOrdering = s.PlexOrdering, sourceTitle = s.SourceTitle, sourceYear = s.SourceYear, manual, suspect = !manual && Suspect(s), confirmed = Confirmed(s),
             have = haveN, aired, missing, upcoming, plexEpisodes = s.Have.Count,
             next = next == null ? null : new { s = next.S, e = next.E, title = next.Title, air = next.Air },
             poster = s.Thumb != null && !s.NotInPlex ? $"/img/plex/{s.Key}" : s.PosterUrl
@@ -340,7 +345,7 @@ public static class Analysis
         {
             key = m.Key, title = m.Title, year = m.Year, library = m.Library, tmdbId = m.TmdbId, added = m.AddedAt, size = m.SizeBytes,
             imdb = m.Ids.TryGetValue("imdb", out var im) ? im : null, error = m.MetaError, fetched = m.MetaFetchedUtc,
-            sourceTitle = m.SourceTitle, sourceYear = m.SourceYear, manual, suspect = !manual && Suspect(m),
+            sourceTitle = m.SourceTitle, sourceYear = m.SourceYear, manual, suspect = !manual && Suspect(m), confirmed = Confirmed(m),
             poster = m.Thumb != null ? $"/img/plex/{m.Key}" : TmdbImg(m.SourcePoster), collection = col,
             res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files, overview = m.Summary ?? m.SourceSummary, rating = m.Rating
         };

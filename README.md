@@ -23,11 +23,14 @@ It **only reads** from Plex. The one exception is your star rating: if you click
   - Every show in your Plex TV libraries, with missing episodes per season, file names, resolution and size.
   - Tracking modes per show: *All episodes*, *Watch and delete* (only episodes newer than the last one you had count as missing), *Recent only* and *Upcoming only*.
   - **Fix match** lets you pick a different TVDB, TVMaze, TMDB or IMDb entry and episode order, and choose whether episodes match by number or by air date.
+  - **This match is right** silences a "this match may be wrong" warning when you've checked the match yourself (shows and movies).
   - **Covered by another episode**, for when one file holds two shows' episodes.
-  - Shows whose files you delete after watching stay tracked, and come back automatically when Plex adds them again. **Add a show** tracks a show that isn't in Plex at all.
+  - Shows whose files you delete after watching stay tracked, and come back when Plex adds them again (on the next refresh, or right away with the show's own Refresh). **Add a show** tracks a show that isn't in Plex at all.
 - **Movies and Collections**
   - Your movies with resolution, HDR and file size.
   - TMDB collections show which parts you have and which are missing. Every movie, owned or missing, has its own page with release dates and a Refresh button.
+- **Advanced search**: find files across your library by type (for example every `.avi`), size (tiny or huge files), files unusually small or big for their show, resolution, video codec, HDR, multiple versions or recently added. One row per file, sortable, with Copy paths and Export CSV.
+- **Backups**: daily or weekly, at a time you choose, to any folder (another drive, a NAS, OneDrive). Keeps the newest copies you choose and restores in two clicks.
 - **Missing**: Sonarr-style "Wanted" lists for TV and movies, with sorting and paging.
 - **Calendar**: episodes and movie releases by day.
 - **Coming Soon**: upcoming movies and shows you don't have yet, from TMDB. Filter by language, popularity, streaming service, network and genre, mark titles *Not interested*, or *Watch for this* to put them on your calendar.
@@ -120,7 +123,7 @@ Blockbustarr keeps its data in two folders on the PC:
 - `%APPDATA%\Blockbustarr` holds settings and your encrypted keys.
 - `%LOCALAPPDATA%\Blockbustarr` holds the library cache and **your choices**: monitored items, matches, tracking modes, ignored movies, the watch list and so on.
 
-Everything except your choices can be rebuilt with a refresh. Encrypted keys only work under the same Windows account on the same PC.
+Everything except your choices can be rebuilt with a refresh. Encrypted keys only work under the same Windows account on the same PC. Turn on **Settings › Backups** to save your choices and settings to a folder of your choice on a schedule.
 
 ## Building from source
 

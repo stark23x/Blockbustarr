@@ -337,7 +337,7 @@
   // ------------------------------------------------------------ router
   let routeSeq = 0;
   // Remember where you were in each list, so coming back from a show/movie/collection lands in the same place.
-  const LIST_PAGES = new Set(['shows', 'movies', 'collections', 'missing', 'soon']);
+  const LIST_PAGES = new Set(['shows', 'movies', 'collections', 'missing', 'soon', 'files']);
   const scrollMem = {};
   let curKey = null, lastDetail = null, pressAt = null;
   async function route() {
@@ -358,7 +358,7 @@
     els.content.replaceChildren(c);
     els.content.scrollTop = 0;
     try {
-      const fn = { shows: pageShows, show: pageShow, movies: pageMovies, movie: pageMovie, tmdbmovie: pageTmdbMovie, collections: pageCollections, collection: pageCollection, calendar: pageCalendar, soon: pageSoon, about: pageAbout, missing: pageMissing, settings: pageSettings }[page] || pageShows;
+      const fn = { shows: pageShows, show: pageShow, movies: pageMovies, movie: pageMovie, tmdbmovie: pageTmdbMovie, collections: pageCollections, collection: pageCollection, calendar: pageCalendar, soon: pageSoon, about: pageAbout, files: pageFiles, missing: pageMissing, settings: pageSettings }[page] || pageShows;
       await fn(c, arg, () => seq === routeSeq);
       if (seq === routeSeq && LIST_PAGES.has(page)) {
         const y = scrollMem[key] || 0;
@@ -384,7 +384,8 @@
   function searchBox(onInput, placeholder) {
     const inp = h('input', { type: 'search', placeholder: placeholder || 'Search  ( / )', value: ui.q, 'aria-label': 'Search' });
     inp.addEventListener('input', () => { ui.q = inp.value; onInput(); });
-    els.extra.replaceChildren(h('div', { class: 'search' }, icon('search'), inp));
+    els.extra.replaceChildren(h('div', { class: 'search' }, icon('search'), inp),
+      h('a', { class: 'btn sm advlink', href: '#/files', title: 'Search files by type, size, resolution, codec and more' }, 'Advanced'));
   }
   const matchQ = t => !ui.q || t.toLowerCase().includes(ui.q.trim().toLowerCase());
   function chips(defs, current, onPick) {
@@ -629,7 +630,8 @@
   function matchLine(s, d, toggleFix) {
     const where = s.sourceTitle ? `${s.sourceTitle}${s.sourceYear ? ' (' + s.sourceYear + ')' : ''} on ${s.source}` : (s.source ? s.source : 'nothing yet');
     return h('div', { class: 'matchline' },
-      h('span', { class: 'ep' }, 'Matched to ', h('b', { text: where }), s.manual ? ' · your choice' : '', d.fetched ? ` · checked ${rel(d.fetched)}` : ''),
+      h('span', { class: 'ep' }, 'Matched to ', h('b', { text: where }), s.manual ? ' · your choice' : '', d.fetched ? ` · checked ${rel(d.fetched)}` : '',
+        s.confirmed ? confirmedNote(`/api/shows/${encodeURIComponent(s.key)}/confirm`) : null),
       refreshButton(`/api/shows/${s.key}/refresh`, 'Show'),
       h('button', { class: 'btn sm', onclick: toggleFix }, icon('search'), 'Fix match'),
       s.manual ? h('button', {
@@ -766,7 +768,10 @@
     return h('button', {
       class: 'btn sm', title: 'Re-read this from Plex and fetch fresh details', onclick: async e => {
         const b = e.currentTarget; b.disabled = true; b.querySelector('svg').classList.add('spin');
-        try { await api(url, {}); toast(label + ' refreshed.'); poll(); route(); }
+        try {
+          const r = await api(url, {}); toast(label + ' refreshed.'); poll();
+          if (r && r.key && label === 'Show') location.hash = '#/show/' + r.key; else route();
+        }
         catch (x) { toast(x.message); b.disabled = false; b.querySelector('svg').classList.remove('spin'); }
       }
     }, icon('refresh'), 'Refresh ' + label.toLowerCase());
@@ -810,7 +815,8 @@
     c.append(hero, matchPanel);
     if (s.suspect) c.append(h('div', { class: 'note warn' },
       `This match may be wrong: Plex calls it "${s.title}"${s.year ? ' (' + s.year + ')' : ''}, ${s.source} calls it "${s.sourceTitle}"${s.sourceYear ? ' (' + s.sourceYear + ')' : ''}. `,
-      h('a', { href: '', onclick: e => { e.preventDefault(); matchPanel.hidden = false; matchPanel.querySelector('input').focus(); } }, 'Fix match')));
+      h('a', { href: '', onclick: e => { e.preventDefault(); matchPanel.hidden = false; matchPanel.querySelector('input').focus(); } }, 'Fix match'), ' ',
+      confirmButton(`/api/shows/${encodeURIComponent(s.key)}/confirm`)));
     if (d.byDate > 0) c.append(h('div', { class: 'note', text: `${d.byDate} episode${d.byDate === 1 ? ' was' : 's were'} matched by air date and order, because Plex numbers or dates them differently from ${s.source}. Plex's number is shown next to them where it differs.` }));
     if (s.error) c.append(h('div', { class: 'note warn', text: s.error }));
     if (d.extras.length) c.append(h('div', { class: 'note' },
@@ -1077,7 +1083,8 @@
         h('span', { class: 'fdetail', text: [m.codec, m.size ? fmtSize(m.size) : null, m.files > 1 ? m.files + ' files' : m.files === 1 ? '1 file' : null].filter(Boolean).join(' · ') })) : null,
       h('div', { class: 'links' }, extLinks({ imdb: m.imdb, tmdb: m.tmdbId, tmdbKind: 'movie' })),
       h('div', { class: 'matchline' },
-        h('span', { class: 'ep' }, 'Matched to ', h('b', { text: where }), m.manual ? ' · your choice' : '', m.fetched ? ` · checked ${rel(m.fetched)}` : ''),
+        h('span', { class: 'ep' }, 'Matched to ', h('b', { text: where }), m.manual ? ' · your choice' : '', m.fetched ? ` · checked ${rel(m.fetched)}` : '',
+          m.confirmed ? confirmedNote(`/api/movies/${encodeURIComponent(m.key)}/confirm`) : null),
         refreshButton(`/api/movies/${m.key}/refresh`, 'Movie'),
         h('button', { class: 'btn sm', onclick: () => panel.hidden = !panel.hidden }, icon('search'), 'Fix match'),
         m.manual ? h('button', {
@@ -1090,7 +1097,20 @@
     if (m.error) c.append(h('div', { class: 'note warn', text: m.error }));
     if (m.suspect) c.append(h('div', { class: 'note warn' },
       `This match may be wrong: Plex calls it "${m.title}"${m.year ? ' (' + m.year + ')' : ''}, TMDB calls it "${m.sourceTitle}"${m.sourceYear ? ' (' + m.sourceYear + ')' : ''}. `,
-      h('a', { href: '', onclick: e => { e.preventDefault(); panel.hidden = false; panel.querySelector('input').focus(); } }, 'Fix match')));
+      h('a', { href: '', onclick: e => { e.preventDefault(); panel.hidden = false; panel.querySelector('input').focus(); } }, 'Fix match'), ' ',
+      confirmButton(`/api/movies/${encodeURIComponent(m.key)}/confirm`)));
+  }
+  // 2.3.0: "This match is right" (and its Undo in the match line)
+  function confirmButton(url) {
+    return h('button', { class: 'btn sm', title: 'Stop warning about this match. If the match changes later, the warning can come back.', onclick: async e => {
+      e.currentTarget.disabled = true;
+      try { await api(url, { on: true }); toast('Got it. No more warnings for this match.'); poll(); route(); } catch (x) { toast(x.message); e.currentTarget.disabled = false; }
+    } }, icon('check'), 'This match is right');
+  }
+  function confirmedNote(url) {
+    return h('span', { class: 'ep confirmed' }, ' · you confirmed this match ', h('button', { class: 'linkbtn', onclick: async () => {
+      try { await api(url, { on: false }); toast('Undone.'); poll(); route(); } catch (x) { toast(x.message); }
+    } }, 'Undo'));
   }
 
   async function pageCollections(c, _, live) {
@@ -1401,6 +1421,126 @@
     if (d.fetching) watchFetch();
   }
 
+  // ------------------------------------------------------------ 2.3.0: Advanced search (one row per file)
+  async function pageFiles(c, _, live) {
+    setTitle('Advanced search');
+    const F = ui.files || (ui.files = { kind: 'all', lib: [], ext: [], min: '', minU: 'MB', max: '', maxU: 'GB', unusual: '', res: [], codec: [], hdr: false, multi: false, added: '', sort: 'title', dir: 'asc', page: 1, per: +(store.get('mediarr.filesPer') || 50) });
+    const unit = { MB: 1048576, GB: 1073741824 };
+    const params = extra => {
+      const p = new URLSearchParams();
+      if (F.kind !== 'all') p.set('kind', F.kind);
+      if ((ui.q || '').trim()) p.set('q', ui.q.trim());
+      for (const k of ['lib', 'ext', 'res', 'codec']) if (F[k].length) p.set(k, F[k].join(','));
+      if (F.min !== '' && +F.min >= 0) p.set('min', String(Math.round(+F.min * unit[F.minU])));
+      if (F.max !== '' && +F.max > 0) p.set('max', String(Math.round(+F.max * unit[F.maxU])));
+      if (F.unusual) p.set('unusual', F.unusual);
+      if (F.hdr) p.set('hdr', '1'); if (F.multi) p.set('multi', '1'); if (F.added) p.set('added', F.added);
+      p.set('sort', F.sort); p.set('dir', F.dir); p.set('page', String(F.page)); p.set('per', String(F.per));
+      for (const [k, v] of Object.entries(extra || {})) p.set(k, v);
+      return p.toString();
+    };
+    const filtersBox = h('section', { class: 'panel filesfilters' });
+    const results = h('div');
+    c.append(h('div', { class: 'dim filesintro', text: 'Find files by type, size, resolution and codec. Every filter you set narrows the list; the search box matches show, movie, episode and file names.' }), filtersBox, results);
+    let d = null, timer = null;
+    const load = async (keepPage) => {
+      if (!keepPage) F.page = 1;
+      try { d = await api('/api/files?' + params()); } catch (x) { if (live()) results.replaceChildren(h('div', { class: 'msg err', text: x.message })); return; }
+      if (!live()) return;
+      drawFilters(); drawResults();
+    };
+    const later = () => { clearTimeout(timer); timer = setTimeout(() => load(), 300); };
+    const chipSet = (key, facet, label) => h('div', { class: 'frow' }, h('span', { class: 'fl', text: label }),
+      h('div', { class: 'chips wrap' }, facet.map(x => {
+        const on = F[key].includes(x.value.toLowerCase());
+        return h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => {
+          const v = x.value.toLowerCase(); F[key] = on ? F[key].filter(y => y !== v) : [...F[key], v]; load();
+        } }, key === 'ext' && x.value !== 'none' ? '.' + x.value : x.value === 'unknown' ? 'Not known' : x.value, h('span', { class: 'n', text: x.count }));
+      })));
+    function drawFilters() {
+      const f = d.facets;
+      const kindSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'What to search' }, [['all', 'TV and movies'], ['tv', 'TV'], ['movie', 'Movies']].map(([v, t]) =>
+        h('button', { class: F.kind === v ? 'on' : '', 'aria-pressed': String(F.kind === v), onclick: () => { F.kind = v; load(); } }, t)));
+      const num = (k, uk, ph) => {
+        const i = h('input', { type: 'number', min: '0', step: 'any', value: F[k], placeholder: ph, class: 'num', 'aria-label': ph });
+        i.addEventListener('input', () => { F[k] = i.value; later(); });
+        const u = h('select', { 'aria-label': ph + ' unit' }, ['MB', 'GB'].map(x => h('option', { value: x, text: x, selected: F[uk] === x })));
+        u.addEventListener('change', () => { F[uk] = u.value; load(); });
+        return h('span', { class: 'row' }, i, u);
+      };
+      const preset = (t, fn) => h('button', { class: 'btn sm', onclick: () => { fn(); load(); } }, t);
+      const unusual = h('select', { 'aria-label': 'Unusual for its show' }, [['', 'Any'], ['small', 'Much smaller than the show\'s other files'], ['big', 'Much bigger than the show\'s other files'], ['any', 'Either']].map(([v, t]) => h('option', { value: v, text: t, selected: F.unusual === v })));
+      unusual.addEventListener('change', () => { F.unusual = unusual.value; load(); });
+      const added = h('select', { 'aria-label': 'Added' }, [['', 'Any time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last year']].map(([v, t]) => h('option', { value: v, text: t, selected: F.added === v })));
+      added.addEventListener('change', () => { F.added = added.value; load(); });
+      const cb = (k, t) => { const i = h('input', { type: 'checkbox', checked: F[k] }); i.addEventListener('change', () => { F[k] = i.checked; load(); }); return h('label', { class: 'check' }, i, h('span', { text: t })); };
+      const libs = f.library.length > 1 ? h('div', { class: 'frow' }, h('span', { class: 'fl', text: 'Libraries' }), h('div', { class: 'chips wrap' }, f.library.map(x => {
+        const v = x.value.toLowerCase(), on = F.lib.includes(v);
+        return h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { F.lib = on ? F.lib.filter(y => y !== v) : [...F.lib, v]; load(); } }, x.value, h('span', { class: 'n', text: x.count }));
+      }))) : null;
+      filtersBox.replaceChildren(h('div', { class: 'body' },
+        h('div', { class: 'frow' }, h('span', { class: 'fl', text: 'Search in' }), kindSeg),
+        libs,
+        chipSet('ext', f.ext, 'File type'),
+        h('div', { class: 'frow' }, h('span', { class: 'fl', text: 'Size' }), h('span', { class: 'dim', text: 'at least' }), num('min', 'minU', 'Smallest'), h('span', { class: 'dim', text: 'at most' }), num('max', 'maxU', 'Largest'),
+          preset('Tiny (under 100 MB)', () => { F.min = ''; F.max = '100'; F.maxU = 'MB'; }), preset('Huge (over 10 GB)', () => { F.min = '10'; F.minU = 'GB'; F.max = ''; }), preset('Any size', () => { F.min = ''; F.max = ''; })),
+        h('div', { class: 'frow' }, h('span', { class: 'fl', text: 'Unusual for its show' }), unusual),
+        chipSet('res', f.res, 'Resolution'),
+        chipSet('codec', f.codec, 'Video codec'),
+        h('div', { class: 'frow' }, h('span', { class: 'fl', text: 'Also' }), cb('hdr', 'HDR only'), cb('multi', 'Episodes or movies with more than one file'), h('span', { class: 'dim', text: 'Added' }), added,
+          h('span', { class: 'sp' }), h('button', { class: 'btn sm', onclick: () => { Object.assign(F, { kind: 'all', lib: [], ext: [], min: '', max: '', unusual: '', res: [], codec: [], hdr: false, multi: false, added: '' }); ui.q = ''; const si = els.extra.querySelector('input'); if (si) si.value = ''; load(); } }, 'Clear filters'))));
+    }
+    function drawResults() {
+      const out = [];
+      if (d.needsRefresh) out.push(h('div', { class: 'note', text: 'Some file details (sizes per file, codecs) fill in after the next refresh.' }));
+      const copyPaths = h('button', { class: 'btn sm', disabled: !d.total, title: 'Copy the path of every file in this list (with your path mapping)', onclick: async () => {
+        try {
+          const r = await fetch('/api/files?' + params({ format: 'paths' }), { credentials: 'same-origin', headers: { 'X-Mediarr': '1' } });
+          const txt = await r.text();
+          try { await navigator.clipboard.writeText(txt); } catch { const t = h('textarea', { text: txt }); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+          toast(`Copied ${d.total} path${d.total === 1 ? '' : 's'}.`);
+        } catch (x) { toast(x.message); }
+      } }, icon('copy'), 'Copy paths');
+      const csv = h('a', { class: 'btn sm' + (d.total ? '' : ' disabled'), href: '/api/files?' + params({ format: 'csv' }), download: 'blockbustarr-files.csv' }, icon('download'), 'Export CSV');
+      const perSel = h('select', { 'aria-label': 'Files per page' }, [20, 50, 100].map(n => h('option', { value: n, text: n + ' per page', selected: n === F.per })));
+      perSel.addEventListener('change', () => { F.per = +perSel.value; store.set('mediarr.filesPer', String(F.per)); load(); });
+      out.push(h('div', { class: 'toolbar' }, h('b', { text: `${d.total.toLocaleString()} file${d.total === 1 ? '' : 's'}` }), h('span', { class: 'dim', text: d.total ? ' · ' + fmtSize(d.totalSize) : '' }), h('div', { class: 'sp' }), copyPaths, csv, perSel));
+      if (!d.total) { out.push(emptyState('search', d.files ? 'No files match' : 'No files yet', d.files ? 'Try fewer filters.' : 'Files show up here after Blockbustarr has read your Plex library.')); results.replaceChildren(...out); return; }
+      const col = (k, t, cls) => h('th', { class: cls, 'aria-sort': F.sort === k ? (F.dir === 'asc' ? 'ascending' : 'descending') : null },
+        h('button', { class: 'sorth', onclick: () => { if (F.sort === k) F.dir = F.dir === 'asc' ? 'desc' : 'asc'; else { F.sort = k; F.dir = k === 'size' || k === 'added' ? 'desc' : 'asc'; } load(); } }, t, F.sort === k ? (F.dir === 'asc' ? ' ▲' : ' ▼') : ''));
+      const head = h('tr', {}, col('title', 'Show or movie', 'c-title'), h('th', { class: 'c-ep', text: 'Episode' }), col('file', 'File', 'c-file'), col('ext', 'Type', 'c-ext'),
+        col('size', 'Size', 'c-size'), col('res', 'Res.', 'c-res'), col('codec', 'Codec', 'c-codec'), col('library', 'Library', 'c-lib'), session.local ? h('th', { class: 'c-open' }) : null);
+      const trs = d.rows.map(r => h('tr', {},
+        h('td', { class: 'c-title' }, h('a', { href: (r.kind === 'tv' ? '#/show/' : '#/movie/') + encodeURIComponent(r.key), text: r.title })),
+        h('td', { class: 'c-ep', title: r.epTitle || '' }, r.kind === 'tv' ? [h('span', { class: 'ep', text: epCode(r.s, r.e) }), r.epTitle ? h('span', { class: 'dim', text: ' ' + r.epTitle }) : null] : h('span', { class: 'dim', text: 'Movie' })),
+        h('td', { class: 'c-file', title: r.shown }, r.name, r.unusual ? h('span', { class: 'tag warn', text: r.unusual === 'small' ? 'small for this show' : 'big for this show' }) : null, r.multi ? h('span', { class: 'tag', text: 'one of several' }) : null),
+        h('td', { class: 'c-ext', text: r.ext ? '.' + r.ext : '' }),
+        h('td', { class: 'c-size', text: r.size ? fmtSize(r.size) : '' }),
+        h('td', { class: 'c-res', text: [r.res, r.hdr].filter(Boolean).join(' · ') }),
+        h('td', { class: 'c-codec', text: r.codec || '' }),
+        h('td', { class: 'c-lib dim', text: r.library }),
+        session.local ? h('td', { class: 'c-open' }, h('button', { class: 'btn sm', title: 'Show this file in File Explorer', 'aria-label': 'Open folder', onclick: async () => {
+          try { await api('/api/files/open', { path: r.path }); } catch (x) { toast(x.message); }
+        } }, icon('folder'))) : null));
+      out.push(h('div', { class: 'panel wanted' }, h('table', { class: 'wanted-table files' }, h('thead', {}, head), h('tbody', {}, trs))));
+      const pages = Math.max(1, Math.ceil(d.total / F.per)), page = Math.min(F.page, pages);
+      const go = n => { F.page = n; load(true); els.content.scrollTop = 0; };
+      const nums = [];
+      for (let n = Math.max(1, page - 2); n <= Math.min(pages, page + 2); n++) nums.push(h('button', { class: 'btn sm pg' + (n === page ? ' on' : ''), 'aria-current': n === page ? 'page' : null, onclick: () => go(n) }, String(n)));
+      out.push(h('div', { class: 'pager' },
+        h('span', { class: 'count', text: `Showing ${(page - 1) * F.per + 1}–${Math.min(page * F.per, d.total)} of ${d.total}` }), h('span', { class: 'sp' }),
+        h('button', { class: 'btn sm', disabled: page === 1, 'aria-label': 'First page', onclick: () => go(1) }, '«'),
+        h('button', { class: 'btn sm', disabled: page === 1, 'aria-label': 'Previous page', onclick: () => go(page - 1) }, '‹'),
+        ...nums,
+        h('button', { class: 'btn sm', disabled: page === pages, 'aria-label': 'Next page', onclick: () => go(page + 1) }, '›'),
+        h('button', { class: 'btn sm', disabled: page === pages, 'aria-label': 'Last page', onclick: () => go(pages) }, '»')));
+      results.replaceChildren(...out);
+    }
+    searchBox(later, 'Name contains…');
+    const adv = els.extra.querySelector('.advlink'); if (adv) adv.remove();
+    await load(true);
+  }
+
   async function pageMissing(c, arg, live) {
     const tab = arg === 'movies' ? 'movies' : 'episodes';
     setTitle(tab === 'movies' ? 'Missing Movies' : 'Missing TV');
@@ -1571,6 +1711,68 @@
       plexLibBox.replaceChildren(group('movie', 'Movie libraries') || '', group('show', 'TV libraries') || '',
         h('div', { class: 'row' }, h('button', { class: 'btn primary', text: 'Save', onclick: () => save({ excludedLibraries: boxes.filter(([, cb]) => !cb.checked).map(([id]) => id) }, plexLibMsg) }), plexLibMsg));
     }).catch(x => plexLibBox.replaceChildren(h('div', { class: 'msg err', text: x.message })));
+
+    // 2.3.0: Backups
+    const bkBox = h('div', { class: 'body bkbox' }, h('div', { class: 'dim', text: 'Loading…' }));
+    c.append(panel('Backups', bkBox));
+    const drawBackups = b => {
+      const msg = h('span', { class: 'msg' });
+      const on = h('input', { type: 'checkbox', checked: b.on });
+      let freq = b.freq;
+      const freqSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'How often' });
+      const daySel = h('select', { 'aria-label': 'Day of the week' }, ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((n, i) => h('option', { value: i, text: n, selected: i === b.day })));
+      const dayWrap = h('span', { class: 'row' }, 'on', daySel);
+      const drawFreq = () => {
+        freqSeg.replaceChildren(...[['daily', 'Daily'], ['weekly', 'Weekly']].map(([v, t]) => h('button', { class: freq === v ? 'on' : '', 'aria-pressed': String(freq === v), onclick: () => { freq = v; drawFreq(); } }, t)));
+        dayWrap.hidden = freq !== 'weekly';
+      };
+      drawFreq();
+      const time = h('input', { type: 'time', value: b.time, 'aria-label': 'Time' });
+      const folder = h('input', { type: 'text', value: b.folder, placeholder: 'D:\\Backups\\Blockbustarr', spellcheck: 'false', 'aria-label': 'Backup folder', class: 'grow' });
+      const keep = h('input', { type: 'number', min: '1', max: '365', value: String(b.keep), 'aria-label': 'Copies to keep', class: 'num' });
+      const browse = h('button', { class: 'btn', onclick: async () => {
+        try { const r = await api('/api/backup/browse', {}); if (r.folder) folder.value = r.folder; } catch (x) { msg.textContent = x.message; msg.className = 'msg err'; }
+      } }, icon('folder'), 'Browse…');
+      const saveBtn = h('button', { class: 'btn primary', text: 'Save', onclick: async () => {
+        try {
+          const r = await api('/api/backup/settings', { on: on.checked, freq, day: +daySel.value, time: time.value, folder: folder.value.trim(), keep: +keep.value || 14 });
+          drawBackups(r); toast('Backup settings saved.');
+        } catch (x) { msg.textContent = x.message; msg.className = 'msg err'; }
+      } });
+      const nowBtn = h('button', { class: 'btn', onclick: async e => {
+        const btn = e.currentTarget; btn.disabled = true; btn.lastChild.textContent = 'Backing up…';
+        try { const r = await api('/api/backup/now', {}); toast(`Saved ${r.name}.`); drawBackups(r.backup); }
+        catch (x) { toast(x.message); api('/api/backup').then(drawBackups).catch(() => {}); }
+      } }, icon('download'), 'Back up now');
+      const last = b.lastUtc
+        ? (b.lastError ? h('div', { class: 'msg err', text: `Last backup failed ${rel(b.lastUtc)}: ${b.lastError}` })
+          : h('div', { class: 'dim', text: `Last backup ${rel(b.lastUtc)}${b.lastFile ? ' (' + b.lastFile + ')' : ''}.` }))
+        : h('div', { class: 'dim', text: 'No backups yet.' });
+      const next = b.next ? h('div', { class: 'dim', text: 'Next backup: ' + new Date(b.next).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '.' }) : null;
+      const files = b.files || [];
+      const restoreList = files.length ? h('table', { class: 'bktable' }, h('tbody', {}, files.map(f => {
+        const btn = h('button', { class: 'btn sm', onclick: async e => {
+          const el = e.currentTarget;
+          if (!el.dataset.sure) { el.dataset.sure = '1'; el.lastChild.textContent = 'Click again to replace your current choices'; setTimeout(() => { if (el.isConnected) { delete el.dataset.sure; el.lastChild.textContent = 'Restore'; } }, 5000); return; }
+          el.disabled = true;
+          try { const r = await api('/api/backup/restore', { name: f.name }); toast(`Restored ${f.name}.` + (r.refreshing ? ' Refreshing from Plex…' : '')); poll(); route(); }
+          catch (x) { toast(x.message); el.disabled = false; }
+        } }, icon('refresh'), 'Restore');
+        return h('tr', {}, h('td', { text: f.name }), h('td', { class: 'dim', text: new Date(f.modified).toLocaleString() }), h('td', { class: 'dim', text: fmtSize(f.size) }), h('td', {}, btn));
+      }))) : h('div', { class: 'dim', text: b.folderOk ? 'No backups in this folder yet.' : (b.folder ? 'The backup folder doesn\'t exist yet. It\'s created with the first backup.' : '') });
+      bkBox.replaceChildren(
+        h('div', { class: 'help bkintro', text: 'Saves your choices (monitored shows and movies, matches, tracking, covered episodes, ignored movies, your watch list and shows added by hand) and your settings, as one small zip per backup. Everything else comes back with a refresh. Saved keys and your Plex token only restore under this Windows account on this PC; on a new PC you re-enter them.' }),
+        h('div', { class: 'form' },
+          h('label', { class: 'l', text: 'Automatic backups' }), h('label', { class: 'toggle' }, on, h('span', { class: 'sw' }), h('span', { text: 'Back up automatically' })),
+          h('label', { class: 'l', text: 'When' }), h('div', { class: 'row' }, freqSeg, dayWrap, h('span', { text: 'at' }), time),
+          h('div', { class: 'help', text: 'Backups run while Blockbustarr is running. If the PC was off or asleep at the set time, the backup runs as soon as Blockbustarr is back.' }),
+          h('label', { class: 'l', text: 'Folder' }), h('div', { class: 'row' }, folder, browse),
+          h('label', { class: 'l', text: 'Keep' }), h('div', { class: 'row' }, keep, h('span', { text: 'newest copies (older ones are deleted)' })),
+          h('span'), h('div', { class: 'row' }, saveBtn, nowBtn, msg),
+          h('label', { class: 'l', text: 'Status' }), h('div', { class: 'bkstatus' }, ...[last, next].filter(Boolean)),
+          h('label', { class: 'l', text: 'Restore' }), restoreList));
+    };
+    api('/api/backup').then(drawBackups).catch(x => bkBox.replaceChildren(h('div', { class: 'msg err', text: x.message })));
 
     // Library
     const src = h('select', {}, [['Auto', s.hasTvdbKey ? 'TVDB, then TVMaze, then TMDB' : 'TVDB (when a key is set), then TVMaze, then TMDB'], ['TVMaze', 'TVMaze, then TMDB'], ['TMDB', 'TMDB only']].map(([v, t]) => h('option', { value: v, text: t, selected: s.episodeSource === v })));

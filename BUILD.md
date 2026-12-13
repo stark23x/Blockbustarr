@@ -226,3 +226,22 @@ Same pages in the desktop window and in any browser on the network.
   with "This product uses the TMDB API but is not endorsed or certified by TMDB."; linked "Metadata provided by TheTVDB";
   TVmaze + CC BY-SA 4.0 link; "Information courtesy of IMDb (https://www.imdb.com). Used with permission."; Archivo Black
   license shipped as wwwroot/OFL.txt (served at /fonts/OFL.txt) and linked. Published to github.com/stark23x/Blockbustarr (MIT).
+
+## 2.3.0
+- "This match is right": POST /api/shows|movies/{key}/confirm {on}. LibraryData.ConfirmedMatches ("show:key"/"movie:key" →
+  match signature: source:id for shows, tmdb:id for movies). Analysis.Suspect() is false while the signature still matches,
+  so a later match change can warn again. Match line shows "you confirmed this match · Undo". Rekey/remove carry it.
+- Backups (Settings › Backups, local window only): BackupService, 1-minute timer. Daily/weekly + day, time, folder (WinForms
+  folder picker via IHostBridge.PickFolderAsync), keep N (default 14). Zip = library.json + settings.json + backup-info.json,
+  named Blockbustarr-backup-yyyy-MM-dd-HHmm.zip. Missed slot runs at next start. Restore (two-click) replaces choices and
+  settings; DPAPI secrets that can't be decrypted (another PC/account) keep the current ones; this PC's backup settings,
+  certificate and window size are kept. Endpoints /api/backup, /settings, /browse, /now, /restore (local only).
+- Advanced search (#/files, "Advanced" link by the search box): one row per file (FileRec per Plex part: path, size, res,
+  codec; HaveEp.Fl / MovieRec.Fl, filled by the next refresh). Filters: kind, libraries, file type, size range + Tiny/Huge,
+  unusual for its show (<0.4× or >2.5× the show's median, 4+ files), resolution, codec, HDR, multiple files, recently added.
+  Sortable, paged 20/50/100. Copy paths (path-mapped), Export CSV (formula-guarded), Open folder (local window, library paths
+  only, Explorer /select). GET /api/files?…&format=json|paths|csv.
+- A kept show's own "Refresh show" now looks in Plex too (by TVDB/TMDB/IMDb id in the included TV libraries). If Plex has it
+  (maybe under a new key) its settings move across, its files are read and the page jumps to the new key. Before, only a
+  full refresh noticed (reported with AEW Collision S04E57).
+- Backups panel uses the same label/field grid as the other settings.

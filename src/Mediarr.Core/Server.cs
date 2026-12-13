@@ -19,6 +19,8 @@ public interface IHostBridge
     void SetStartWithWindows(bool on);
     void OpenInBrowser(string url);
     bool OpenFolder(string path);       // open a folder in File Explorer
+    bool ShowFile(string path);         // 2.3.0: open File Explorer with the file selected
+    Task<string?> PickFolderAsync(string? start);   // 2.3.0: folder picker (Blockbustarr window only); null = cancelled
 }
 
 public sealed class NullBridge : IHostBridge
@@ -29,6 +31,9 @@ public sealed class NullBridge : IHostBridge
     public void OpenInBrowser(string url) { }
     public string? LastOpened;          // tests read this
     public bool OpenFolder(string path) { LastOpened = path; return true; }
+    public bool ShowFile(string path) { LastOpened = path; return true; }
+    public string? PickResult;          // tests set this
+    public Task<string?> PickFolderAsync(string? start) => Task.FromResult(PickResult);
 }
 
 /// <summary>
@@ -40,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.2.1";
+    public const string Version = "2.3.0";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;
@@ -50,7 +55,8 @@ public sealed class MediarrServer : IAsyncDisposable
     readonly SemaphoreSlim _imgGate = new(6, 6);
     readonly string? _tmdbImageBase;
     public string? _tvmazeImageBase, _tvmazeApiBase, _tmdbApiBase, _tvdbApiBase, _tvdbImageBase;   // tests point these at fakes
-    WebApplication? _app; Timer? _timer; int _loopPort;
+    WebApplication? _app; Timer? _timer; Timer? _backupTimer; int _loopPort;
+    public BackupService Backups { get; }
 
     public string LocalBaseUrl => $"http://127.0.0.1:{_loopPort}";
     public bool LanRunning { get; private set; }
@@ -63,6 +69,7 @@ public sealed class MediarrServer : IAsyncDisposable
         _posterDir = Path.Combine(dataFolder, "posters"); Directory.CreateDirectory(_posterDir);
         _audit = new AuditLog(log); _tmdbImageBase = tmdbImageBase;
         _sessions = new SessionStore(dataFolder) { RememberDays = () => _settings.Current.RememberDays };
+        Backups = new BackupService(settings, store, log);
     }
 
     /// <summary>One-time URL that signs the Mediarr window in. Valid for 2 minutes, single use.</summary>
@@ -97,6 +104,7 @@ public sealed class MediarrServer : IAsyncDisposable
         }
         if (err != null) throw err;
         _timer ??= new Timer(_ => AutoRefresh(), null, TimeSpan.FromSeconds(8), TimeSpan.FromMinutes(10));
+        _backupTimer ??= new Timer(_ => { _ = Task.Run(async () => { try { await Backups.CheckAsync(DateTime.Now); } catch { } }); }, null, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1));
     }
 
     public async Task RestartAsync()
@@ -721,6 +729,99 @@ public sealed class MediarrServer : IAsyncDisposable
         });
 
         // ---------- settings
+        // ---------- 2.3.0: backups (Blockbustarr window only)
+        object BackupJson()
+        {
+            var cfg = _settings.Current; var now = DateTime.Now;
+            return new
+            {
+                on = cfg.BackupOn, freq = cfg.BackupFreq, day = cfg.BackupDay, time = cfg.BackupTime, folder = cfg.BackupFolder, keep = cfg.BackupKeep,
+                lastUtc = cfg.BackupLastUtc, lastError = cfg.BackupLastError, lastFile = cfg.BackupLastFile, running = Backups.Running,
+                next = cfg.BackupOn && cfg.BackupFolder.Length > 0 ? (Backups.Due(now) ? now : BackupService.NextSlot(cfg, now)).ToString("yyyy-MM-ddTHH:mm") : null,
+                folderOk = cfg.BackupFolder.Length > 0 && Directory.Exists(cfg.BackupFolder),
+                files = BackupService.List(cfg.BackupFolder).Select(f => new { name = f.Name, size = f.Size, modified = f.ModifiedUtc })
+            };
+        }
+        app.MapGet("/api/backup", (HttpContext c) => Sess(c)!.IsLocal ? Results.Json(BackupJson()) : LocalOnly());
+        app.MapPost("/api/backup/settings", async (HttpContext c) =>
+        {
+            if (!Sess(c)!.IsLocal) return LocalOnly();
+            var b = await Body(c); if (b == null) return Results.BadRequest();
+            var freq = J.Str(b, "freq"); var time = J.Str(b, "time"); var folder = J.Str(b, "folder");
+            if (freq != null && freq is not ("daily" or "weekly")) return Results.Json(new { error = "Pick daily or weekly." }, statusCode: 400);
+            if (time != null && !BackupService.ValidTime(time)) return Results.Json(new { error = "Pick a time like 03:00." }, statusCode: 400);
+            if (folder != null)
+            {
+                folder = folder.Trim();
+                if (folder.Length > 0 && (!Path.IsPathFullyQualified(folder) || folder.Contains('\0'))) return Results.Json(new { error = "Pick a full folder path, like D:\\Backups\\Blockbustarr." }, statusCode: 400);
+            }
+            int? day = b["day"] is JsonValue dv && dv.TryGetValue<int>(out var di) ? Math.Clamp(di, 0, 6) : null;
+            int? keep = b["keep"] is JsonValue kv && kv.TryGetValue<int>(out var ki) ? Math.Clamp(ki, 1, 365) : null;
+            bool? on = b["on"] is JsonValue ov && ov.TryGetValue<bool>(out var ob) ? ob : null;
+            _settings.Update(x =>
+            {
+                if (on != null) x.BackupOn = on.Value; if (freq != null) x.BackupFreq = freq; if (time != null) x.BackupTime = time;
+                if (day != null) x.BackupDay = day.Value; if (keep != null) x.BackupKeep = keep.Value; if (folder != null) x.BackupFolder = folder;
+                // a new schedule counts from now, so changing it doesn't fire a backup straight away
+                if ((on == true || time != null || freq != null || day != null) && x.BackupLastUtc == null) x.BackupLastUtc = DateTime.UtcNow;
+            });
+            return Results.Json(BackupJson());
+        });
+        app.MapPost("/api/backup/browse", async (HttpContext c) =>
+        {
+            if (!Sess(c)!.IsLocal) return LocalOnly();
+            var picked = await _bridge.PickFolderAsync(_settings.Current.BackupFolder);
+            if (picked != null) _settings.Update(x => x.BackupFolder = picked);
+            return Results.Json(new { folder = picked });
+        });
+        app.MapPost("/api/backup/now", async (HttpContext c) =>
+        {
+            if (!Sess(c)!.IsLocal) return LocalOnly();
+            try { var name = await Backups.RunAsync("by hand"); return Results.Json(new { ok = true, name, backup = BackupJson() }); }
+            catch (InvalidOperationException e) { return Results.Json(new { error = e.Message }, statusCode: 400); }
+        });
+        app.MapPost("/api/backup/restore", async (HttpContext c) =>
+        {
+            if (!Sess(c)!.IsLocal) return LocalOnly();
+            var name = J.Str(await Body(c), "name") ?? "";
+            try
+            {
+                _refresher.Stop();
+                await Backups.RestoreAsync(name);
+                var started = !string.IsNullOrEmpty(_settings.Current.PlexTokenProtected) && _refresher.Start(false);
+                return Results.Json(new { ok = true, refreshing = started });
+            }
+            catch (InvalidOperationException e) { return Results.Json(new { error = e.Message }, statusCode: 400); }
+        });
+
+        // ---------- 2.3.0: "This match is right" {on: true|false}
+        foreach (var kind in new[] { "shows", "movies" })
+        {
+            var isMovie = kind == "movies";
+            app.MapPost($"/api/{kind}/{{key}}/confirm", async (string key, HttpContext c) =>
+            {
+                var d = _store.Data; var on = (await Body(c))?["on"] is JsonValue v && v.TryGetValue<bool>(out var o) ? o : true;
+                string? sig;
+                if (isMovie) { var m = d.Movies.FirstOrDefault(x => x.Key == key); if (m == null) return Results.NotFound(); sig = Analysis.MatchSig(m); }
+                else { var sh = d.Shows.FirstOrDefault(x => x.Key == key); if (sh == null) return Results.NotFound(); sig = Analysis.MatchSig(sh); }
+                if (on && sig == null) return Results.Json(new { error = "There's no match to confirm yet." }, statusCode: 400);
+                _store.SetConfirmed(isMovie, key, on ? sig : null);
+                return Results.Json(new { ok = true });
+            });
+        }
+
+        // ---------- 2.3.0: Advanced search: one row per file
+        app.MapGet("/api/files", (HttpContext c) => FileSearch.Run(_store.Data, c.Request.Query, MapPath));
+        app.MapPost("/api/files/open", async (HttpContext c) =>
+        {
+            if (!Sess(c)!.IsLocal) return LocalOnly();
+            var p = J.Str(await Body(c), "path");
+            if (p == null || !FileSearch.Known(_store.Data, p)) return Results.NotFound();
+            var local = MapPath(p);
+            if (!File.Exists(local)) return Results.Json(new { error = $"Can't find {local} on this PC. Check Path mapping in Settings." }, statusCode: 404);
+            return _bridge.ShowFile(local) ? Results.Json(new { ok = true }) : Results.Json(new { error = "Couldn't open File Explorer." }, statusCode: 500);
+        });
+
         app.MapGet("/api/settings", (HttpContext c) =>
         {
             var s = Sess(c)!; var cfg = _settings.Current; var cert = _certs.Current();
@@ -1010,6 +1111,7 @@ public sealed class MediarrServer : IAsyncDisposable
     static IResult RefreshResult(string r) => r switch
     {
         "ok" => Results.Json(new { ok = true }),
+        _ when r.StartsWith("moved:") => Results.Json(new { ok = true, key = r[6..] }),
         "busy" => Results.Json(new { error = "A full refresh is running. Try again when it finishes." }, statusCode: 409),
         _ => Results.Json(new { error = r }, statusCode: 502)
     };
