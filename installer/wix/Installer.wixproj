@@ -1,0 +1,16 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- Built on Windows by ..\..\build-installer.cmd (WiX v5 only runs on Windows). -->
+  <PropertyGroup>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">1.10.0</ProductVersion>
+    <OutputName>Blockbustarr-$(ProductVersion)-x64</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- AppExe is passed in by build-installer.cmd -->
+    <DefineConstants>ProductVersion=$(ProductVersion);AppExe=$(AppExe);AppIcon=$(MSBuildThisFileDirectory)..\..\src\Mediarr\Assets\Blockbustarr.ico;Art=$(MSBuildThisFileDirectory)art</DefineConstants>
+    <SuppressIces>ICE61;ICE43;ICE57;ICE91</SuppressIces>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>

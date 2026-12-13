@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="rib" viewBox="0 0 640 140" role="img" aria-label="Blockbustarr Video">
+  <defs><path id="bb-am" d="M50 92 Q320 50 590 92"/><path id="bb-as" d="M50 112 Q320 70 590 112"/></defs>
+  <path d="M58 62 L10 62 L30 95 L10 128 L80 128 Z" fill="#003a70"/>
+  <path d="M582 62 L630 62 L610 95 L630 128 L560 128 Z" fill="#003a70"/>
+  <path d="M50 40 Q320 0 590 40 L590 122 Q320 82 50 122 Z" fill="#0067c0"/>
+  <path d="M50 40 Q320 0 590 40" fill="none" stroke="#4da3ff" stroke-width="3"/>
+  <path d="M50 122 Q320 82 590 122" fill="none" stroke="#003a70" stroke-width="2"/>
+  <text class="main" font-family="'Archivo Black',sans-serif" font-size="44" fill="#ffffff" letter-spacing="-0.5"><textPath href="#bb-am" startOffset="50%" text-anchor="middle">BLOCKBUST<tspan fill="#FFC629">ARR</tspan></textPath></text>
+  <text font-family="'Archivo Black',sans-serif" font-size="15" fill="#FFC629" letter-spacing="10"><textPath href="#bb-as" startOffset="50%" text-anchor="middle">VIDEO</textPath></text>
+  <g class="patch"></g>
+</svg>

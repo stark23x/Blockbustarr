@@ -1,0 +1,7 @@
+<WixLocalization Culture="en-US" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <!-- The last screen's button says Close instead of Finish, and the text on every last screen matches -->
+  <String Id="WixUIFinish" Value="&amp;Close" />
+  <String Id="ExitDialogDescription" Value="Click Close to exit the Setup Wizard." />
+  <String Id="UserExitDescription2" Value="Click Close to exit the Setup Wizard." />
+  <String Id="FatalErrorDescription2" Value="Click Close to exit the Setup Wizard." />
+</WixLocalization>

@@ -1,0 +1,8 @@
+bin/
+obj/
+out/
+.vs/
+*.user
+*.msi
+*.wixpdb
+tests/Mediarr.Tests/fixtures/img/

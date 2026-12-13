@@ -1,0 +1,130 @@
+[
+ {
+  "title": "Severance",
+  "tvmaze": 44933,
+  "tvdb": 371980,
+  "imdb": "tt11280740",
+  "eps": 19,
+  "status": "Running"
+ },
+ {
+  "title": "The Last of Us",
+  "tvmaze": 46562,
+  "tvdb": 392256,
+  "imdb": "tt3581920",
+  "eps": 16,
+  "status": "Running"
+ },
+ {
+  "title": "Slow Horses",
+  "tvmaze": 45039,
+  "tvdb": 372264,
+  "imdb": "tt5875444",
+  "eps": 36,
+  "status": "Running"
+ },
+ {
+  "title": "Only Murders in the Building",
+  "tvmaze": 48830,
+  "tvdb": 399959,
+  "imdb": "tt11691774",
+  "eps": 60,
+  "status": "Running"
+ },
+ {
+  "title": "The Bear",
+  "tvmaze": 54198,
+  "tvdb": 403294,
+  "imdb": "tt14452776",
+  "eps": 46,
+  "status": "Ended"
+ },
+ {
+  "title": "Shrinking",
+  "tvmaze": 58323,
+  "tvdb": 411364,
+  "imdb": "tt15677150",
+  "eps": 34,
+  "status": "Running"
+ },
+ {
+  "title": "Abbott Elementary",
+  "tvmaze": 55350,
+  "tvdb": 402910,
+  "imdb": "tt14218830",
+  "eps": 102,
+  "status": "Running"
+ },
+ {
+  "title": "Reacher",
+  "tvmaze": 43031,
+  "tvdb": 366924,
+  "imdb": "tt9288030",
+  "eps": 32,
+  "status": "Running"
+ },
+ {
+  "title": "Fallout",
+  "tvmaze": 49041,
+  "tvdb": 416744,
+  "imdb": "tt12637874",
+  "eps": 16,
+  "status": "Running"
+ },
+ {
+  "title": "Breaking Bad",
+  "tvmaze": 169,
+  "tvdb": 81189,
+  "imdb": "tt0903747",
+  "eps": 62,
+  "status": "Ended"
+ },
+ {
+  "title": "Stranger Things",
+  "tvmaze": 2993,
+  "tvdb": 305288,
+  "imdb": "tt4574334",
+  "eps": 42,
+  "status": "Ended"
+ },
+ {
+  "title": "The Pitt",
+  "tvmaze": 75632,
+  "tvdb": 448176,
+  "imdb": "tt31938062",
+  "eps": 31,
+  "status": "Running"
+ },
+ {
+  "title": "Andor",
+  "tvmaze": 52341,
+  "tvdb": 393189,
+  "imdb": "tt9253284",
+  "eps": 24,
+  "status": "Ended"
+ },
+ {
+  "title": "Silo",
+  "tvmaze": 38052,
+  "tvdb": 403245,
+  "imdb": "tt14688458",
+  "eps": 31,
+  "status": "Running"
+ },
+ {
+  "title": "The White Lotus",
+  "tvmaze": 51394,
+  "tvdb": 390430,
+  "imdb": "tt13406094",
+  "eps": 21,
+  "status": "Running"
+ },
+ {
+  "title": "Ted Lasso",
+  "tvmaze": 44458,
+  "tvdb": 383203,
+  "imdb": "tt10986410",
+  "eps": 44,
+  "status": "Running"
+ }
+]

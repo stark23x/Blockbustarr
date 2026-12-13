@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <!-- Blockbustarr app icon (approved 2026-12-04): a big B wearing an eyepatch over its top "eye". -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0067c0"/>
+  <path d="M17 11h17c8 0 13 4 13 10.5 0 4.2-2.3 7.3-5.8 8.7 4.6 1.2 7.8 4.7 7.8 9.9C49 47.6 43.3 53 34.5 53H17z" fill="#ffffff"/>
+  <path d="M27 19.5h6c3 0 4.6 1.5 4.6 3.9s-1.6 3.9-4.6 3.9h-6z" fill="#0067c0"/>
+  <path d="M27 34.5h7.3c3.3 0 5.2 1.7 5.2 4.4s-1.9 4.4-5.2 4.4H27z" fill="#0067c0"/>
+  <path d="M9 14L56 33" stroke="#0b1a2e" stroke-width="3" stroke-linecap="round"/>
+  <ellipse cx="32.5" cy="23.4" rx="8" ry="6.4" fill="#0b1a2e" transform="rotate(22 32.5 23.4)"/>
+</svg>
