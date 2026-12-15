@@ -217,7 +217,7 @@ public static class Analysis
             seasonsOff = off?.Count ?? 0, sourceId = s.SourceId, plexOrdering = s.PlexOrdering, sourceTitle = s.SourceTitle, sourceYear = s.SourceYear, manual, suspect = !manual && Suspect(s), confirmed = Confirmed(s),
             have = haveN, aired, missing, upcoming, plexEpisodes = s.Have.Count,
             next = next == null ? null : new { s = next.S, e = next.E, title = next.Title, air = next.Air },
-            poster = s.Thumb != null && !s.NotInPlex ? $"/img/plex/{s.Key}" : s.PosterUrl
+            poster = s.Thumb != null && !s.NotInPlex ? PlexImg(s.Key, s.Thumb) : s.PosterUrl
         };
     }
 
@@ -298,7 +298,7 @@ public static class Analysis
                 {
                     tmdbId = p.TmdbId, title = p.Title, release = p.Release, state = PartState(p, owned, today, waitDays, ign),
                     imdb = byTmdb.TryGetValue(p.TmdbId, out var om) && om.Ids.TryGetValue("imdb", out var oi) ? oi : null,
-                    poster = byTmdb.TryGetValue(p.TmdbId, out var m) && m.Thumb != null ? $"/img/plex/{m.Key}" : TmdbImg(p.Poster),
+                    poster = byTmdb.TryGetValue(p.TmdbId, out var m) ? MoviePoster(d, m) ?? TmdbImg(p.Poster) : TmdbImg(p.Poster),
                     movieKey = byTmdb.TryGetValue(p.TmdbId, out var fm) ? fm.Key : null,
                     size = byTmdb.TryGetValue(p.TmdbId, out var sm) && sm.SizeBytes > 0 ? sm.SizeBytes : (long?)null,
                     res = byTmdb.TryGetValue(p.TmdbId, out var rm) ? rm.Res : null,
@@ -315,6 +315,15 @@ public static class Analysis
 
     public static string? TmdbImg(string? file) => file is { Length: > 1 } && file[0] == '/' ? "/img/tmdb" + file : null;
 
+    /// <summary>2.3.1: Plex poster address with a version, so a new Plex poster isn't hidden by the 24-hour image cache.</summary>
+    public static string PlexImg(string key, string thumb) =>
+        $"/img/plex/{key}?v={Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(thumb)))[..10].ToLowerInvariant()}";
+
+    /// <summary>2.3.1: a movie you matched yourself (Fix match) shows TMDB's poster for that match; otherwise Plex's.</summary>
+    public static string? MoviePoster(LibraryData d, MovieRec m) =>
+        d.MovieMatches.ContainsKey(m.Key) && m.SourcePoster != null ? TmdbImg(m.SourcePoster)
+        : m.Thumb != null ? PlexImg(m.Key, m.Thumb) : TmdbImg(m.SourcePoster);
+
     public static object Movies(LibraryData d)
     {
         var colNames = d.Collections.ToDictionary(c => c.Key, c => c.Value.Name);
@@ -324,7 +333,7 @@ public static class Analysis
             added = m.AddedAt, size = m.SizeBytes, imdb = m.Ids.TryGetValue("imdb", out var mi) ? mi : null,
             sourceTitle = m.SourceTitle, sourceYear = m.SourceYear, manual = d.MovieMatches.ContainsKey(m.Key), suspect = !d.MovieMatches.ContainsKey(m.Key) && Suspect(m),
             collectionId = m.CollectionId, collection = m.CollectionId is int c && colNames.TryGetValue(c, out var n) ? n : null,
-            error = m.MetaError, poster = m.Thumb == null ? null : $"/img/plex/{m.Key}",
+            error = m.MetaError, poster = MoviePoster(d, m),
             res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files
         }).ToList();
     }
@@ -346,8 +355,8 @@ public static class Analysis
             key = m.Key, title = m.Title, year = m.Year, library = m.Library, tmdbId = m.TmdbId, added = m.AddedAt, size = m.SizeBytes,
             imdb = m.Ids.TryGetValue("imdb", out var im) ? im : null, error = m.MetaError, fetched = m.MetaFetchedUtc,
             sourceTitle = m.SourceTitle, sourceYear = m.SourceYear, manual, suspect = !manual && Suspect(m), confirmed = Confirmed(m),
-            poster = m.Thumb != null ? $"/img/plex/{m.Key}" : TmdbImg(m.SourcePoster), collection = col,
-            res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files, overview = m.Summary ?? m.SourceSummary, rating = m.Rating
+            poster = MoviePoster(d, m), collection = col,
+            res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files, overview = manual && m.SourceSummary != null ? m.SourceSummary : m.Summary ?? m.SourceSummary, rating = m.Rating
         };
     }
 
@@ -423,7 +432,7 @@ public static class Analysis
             var have = HaveSet(s); var cutoff = Cutoff(ModeOf(d, s.Key), today, s); var off = Off(d, s.Key);
             var eps = s.Episodes.Where(e => EpState(e, have, today, cutoff, off) == "missing").OrderBy(e => e.S).ThenBy(e => e.E)
                 .Select(e => new { s = e.S, e = e.E, title = e.Title, air = e.Air }).ToList();
-            return new { key = s.Key, title = s.Title, year = s.Year, poster = s.Thumb != null && !s.NotInPlex ? $"/img/plex/{s.Key}" : s.PosterUrl, episodes = eps };
+            return new { key = s.Key, title = s.Title, year = s.Year, poster = s.Thumb != null && !s.NotInPlex ? PlexImg(s.Key, s.Thumb) : s.PosterUrl, episodes = eps };
         }).Where(x => x.episodes.Count > 0).OrderBy(x => x.title, StringComparer.OrdinalIgnoreCase).ToList();
         var cols = Collections(d, today, waitDays).Cast<dynamic>()
             .Where(c => (bool)c.monitored && (int)c.missing > 0).ToList();

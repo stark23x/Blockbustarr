@@ -45,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.3.0";
+    public const string Version = "2.3.1";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;
@@ -668,6 +668,17 @@ public sealed class MediarrServer : IAsyncDisposable
             return r == "ok" ? Results.Json(new { ok = true, updated = true })
                  : r == "busy" ? Results.Json(new { ok = true, updated = false })
                  : Results.Json(new { error = r }, statusCode: 502);
+        });
+        // 2.3.1 "Forget this movie": removes only Blockbustarr's record and cached poster. Never touches files or Plex.
+        app.MapPost("/api/movies/{key}/forget", (string key) =>
+        {
+            if (!Regex.IsMatch(key, "^[0-9]{1,12}$") || !_store.Data.Movies.Any(m => m.Key == key)) return Results.NotFound();
+            if (_refresher.Status.Running) return Results.Json(new { error = "A refresh is running. Try again when it finishes." }, statusCode: 409);
+            var title = _store.Data.Movies.First(m => m.Key == key).Title;
+            if (!_store.ForgetMovie(key)) return Results.NotFound();
+            try { foreach (var f in Directory.EnumerateFiles(_posterDir, $"p{key}_*.jpg")) File.Delete(f); } catch (Exception e) { _log.Write("Forget: poster cache not cleared: " + e.Message); }
+            _log.Write($"Forgot movie {title} ({key}); a full refresh adds it back from Plex.");
+            return Results.Json(new { ok = true });
         });
         app.MapPost("/api/movies/{key}/refresh", async (string key, HttpContext c) =>
         {

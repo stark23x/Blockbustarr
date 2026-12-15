@@ -1092,7 +1092,19 @@
             e.target.disabled = true;
             try { await api(`/api/movies/${m.key}/match`, { clear: true }); toast('Back to Plex\'s match.'); route(); } catch (x) { toast(x.message); e.target.disabled = false; }
           }
-        }, 'Use Plex\'s match') : null))));
+        }, 'Use Plex\'s match') : null,
+        h('button', { class: 'btn sm', title: 'Clear what Blockbustarr has saved for this movie. Files and Plex aren\'t touched.', onclick: () => { forget.hidden = !forget.hidden; } }, icon('x'), 'Forget this movie')))));
+    // 2.3.1: "Forget this movie" — two clicks; only Blockbustarr's own record goes
+    const forget = h('div', { class: 'note forgetbox', hidden: true },
+      h('div', { text: `Forget "${m.title}"? This only clears what Blockbustarr has saved for it: its details, cached poster, your Fix match and "This match is right". Your files and Plex are not touched. It disappears from Blockbustarr until the next full refresh, which adds it back fresh from Plex.` }),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn sm danger', onclick: async e => {
+          e.currentTarget.disabled = true;
+          try { await api(`/api/movies/${encodeURIComponent(m.key)}/forget`, {}); toast(`Forgot ${m.title}. Run a full refresh to bring it back from Plex.`); location.hash = '#/movies'; }
+          catch (x) { toast(x.message); e.currentTarget.disabled = false; }
+        } }, 'Forget it'),
+        h('button', { class: 'btn sm', onclick: () => { forget.hidden = true; } }, 'Cancel')));
+    c.append(forget);
     c.append(panel);
     if (m.error) c.append(h('div', { class: 'note warn', text: m.error }));
     if (m.suspect) c.append(h('div', { class: 'note warn' },

@@ -245,3 +245,13 @@ Same pages in the desktop window and in any browser on the network.
   (maybe under a new key) its settings move across, its files are read and the page jumps to the new key. Before, only a
   full refresh noticed (reported with AEW Collision S04E57).
 - Backups panel uses the same label/field grid as the other settings.
+
+## 2.3.1
+- Refresh movie now also takes the description (Summary) and your star rating from Plex (RefreshMovieAsync missed them).
+- A movie with your own Fix match (MovieMatches) shows TMDB's description and poster for that match, not Plex's
+  (Analysis.MoviePoster; overview = SourceSummary when manual). "Use Plex's match" goes back to Plex's.
+- Plex poster addresses carry a version: /img/plex/{key}?v=<sha256(thumb)[..10]> (Analysis.PlexImg), so a changed
+  Plex poster isn't hidden by the 24-hour image cache. Shows, movies, collections, missing lists.
+- "Forget this movie" (movie page, two clicks): POST /api/movies/{key}/forget removes only Blockbustarr's record, its Fix
+  match, its "match is right" and its cached poster files (p{key}_*.jpg in the app's posters folder). Never files or Plex.
+  Refused (409) while a refresh runs. The next full refresh adds it back from Plex. Reported with Unwelcome (2023).

@@ -512,3 +512,6 @@ a.btn.disabled { pointer-events: none; opacity: .5; }
 .bkintro { margin: 0 0 16px; }
 .bkstatus { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .bkbox .bktable { margin: 0; }
+/* 2.3.1 Forget this movie */
+.note.forgetbox { display: flex; flex-direction: column; gap: 10px; color: var(--text); border: 1px solid var(--missing-soft); }
+.note.forgetbox .row { display: flex; gap: 8px; }

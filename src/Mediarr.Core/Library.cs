@@ -144,6 +144,18 @@ public sealed class LibraryStore
         d.ShowMatchBy.Remove(key); d.ShowOrders.Remove(key); d.CoveredEps.Remove(key); d.ConfirmedMatches.Remove("show:" + key);
     });
 
+    /// <summary>2.3.1 "Forget this movie": drop only Blockbustarr's own record of it (never files or Plex). The next full refresh adds it back from Plex.</summary>
+    public bool ForgetMovie(string key)
+    {
+        var found = false;
+        Mutate(d =>
+        {
+            found = d.Movies.RemoveAll(x => x.Key == key) > 0;
+            d.MovieMatches.Remove(key); d.ConfirmedMatches.Remove("movie:" + key);
+        });
+        return found;
+    }
+
     /// <summary>"This match is right": remember the current match (sig) so its warning stays hidden; null forgets it.</summary>
     public void SetConfirmed(bool movie, string key, string? sig) => Mutate(d =>
     {
@@ -708,6 +720,7 @@ public sealed class Refresher
                 m.SizeBytes = PlexClient.Parts(meta).DistinctBy(p => p.Key).Sum(p => p.Size);
                 ApplyPlexMovieFile(m, meta);
                 m.Hdr = PlexClient.HdrLabel(meta); m.HdrSig = MovieFileSig(meta);   // this answer already has the streams
+                m.Summary = J.Str(meta, "summary"); m.Rating = PlexClient.UserRating(meta);   // 2.3.1: was missed here
             }
             var info = await FetchMovieAsync(m, d, tmdb, ct);
             CollectionRec? col = null;

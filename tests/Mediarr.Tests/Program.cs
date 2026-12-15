@@ -271,7 +271,7 @@ var tmdb = Fake(32498, a =>
     {
         if (upMovies.TryGetValue(id, out var um)) return Results.Text(um.ToJsonString(), "application/json");
         if (!titles.ContainsKey(id)) return Results.NotFound();
-        var o = new JsonObject { ["id"] = id, ["title"] = titles[id].Title, ["release_date"] = titles[id].Date, ["imdb_id"] = $"tt{id:0000000}" };
+        var o = new JsonObject { ["id"] = id, ["title"] = titles[id].Title, ["release_date"] = titles[id].Date, ["imdb_id"] = $"tt{id:0000000}", ["overview"] = $"TMDB overview {id}", ["poster_path"] = $"/p{id}.jpg" };
         if (movieCol.TryGetValue(id, out var c)) o["belongs_to_collection"] = new JsonObject { ["id"] = c, ["name"] = cols[c].Name, ["poster_path"] = null };
         return Results.Text(o.ToJsonString(), "application/json");
     });
@@ -1007,6 +1007,60 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     var aPath = fa["rows"]!.AsArray()[0]!["path"]!.ToString();
     Check((await lan.SendAsync(Post(lanBase + "/api/files/open", new { path = aPath }))).StatusCode == HttpStatusCode.Forbidden, "open folder: window only");
     Check((await local.SendAsync(Post(L + "/api/files/open", new { path = "C:\\Windows\\win.ini" }))).StatusCode == HttpStatusCode.NotFound, "open folder only for files in the library");
+}
+
+// ---------- 2.3.1: Refresh movie reads the description, your match wins, versioned posters, Forget this movie
+{
+    async Task Idle31() { await Task.Delay(300); for (int i = 0; i < 300 && (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status"))!["refresh"]!["running"]!.GetValue<bool>(); i++) await Task.Delay(100); }
+    async Task Full31() { await Idle31(); await lan.SendAsync(Post(lanBase + "/api/refresh", new { })); await Idle31(); }
+    async Task<JsonObject> Mv(string k) => (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/movies/" + k))!;
+    const string k31 = "5000";
+    var pm = plexMovies.First(x => x!["ratingKey"]!.ToString() == k31)!.AsObject();
+    var oldSum = pm["summary"]?.ToString(); var oldRating = pm["userRating"]?.GetValue<double>();
+    // the movie's own Refresh takes the description and rating from Plex
+    pm["summary"] = "Corrected summary from Plex."; pm["userRating"] = 6.0; pm["thumb"] = "/library/metadata/5000/thumb/111";
+    var rr = await lan.SendAsync(Post(lanBase + $"/api/movies/{k31}/refresh", new { }));
+    var md = await Mv(k31);
+    Check(rr.IsSuccessStatusCode && md["overview"]!.ToString() == "Corrected summary from Plex." && md["rating"]!.GetValue<double>() == 6, "Refresh movie takes the new description and rating from Plex");
+    // poster address changes when Plex's poster changes
+    var showPoster0 = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/shows/1000"))!["summary"]!["poster"]?.ToString();
+    var p1 = md["poster"]!.ToString();
+    pm["thumb"] = "/library/metadata/5000/thumb/222";
+    await lan.SendAsync(Post(lanBase + $"/api/movies/{k31}/refresh", new { }));
+    var p2 = (await Mv(k31))["poster"]!.ToString();
+    Check(p1.StartsWith("/img/plex/5000?v=") && p2.StartsWith("/img/plex/5000?v=") && p1 != p2, $"poster address changes with Plex's poster ({p1} → {p2})");
+    var sv = showPoster0 is string sp0 ? (await lan.GetAsync(lanBase + sp0)).StatusCode : HttpStatusCode.OK; var su = (await lan.GetAsync(lanBase + "/img/plex/1000")).StatusCode;
+    Check(sv == su, $"versioned poster address serves like the plain one ({sv} / {su})");
+    var listPoster = (await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/movies"))!.First(x => x!["key"]!.ToString() == k31)!["poster"]!.ToString();
+    Check(listPoster == p2, "movie list uses the same versioned address");
+    var showPoster = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/shows/1000"))!["summary"]!["poster"]?.ToString();
+    Check(showPoster == null || showPoster.StartsWith("/img/plex/1000?v="), "show posters are versioned too: " + showPoster);
+    // your own Fix match: TMDB's description and poster for that match win over Plex's
+    var tid = md["tmdbId"]!.GetValue<int>();
+    var mr = await lan.SendAsync(Post(lanBase + $"/api/movies/{k31}/match", new { id = tid.ToString() }));
+    await Idle31();
+    var mm = await Mv(k31);
+    Check(mr.IsSuccessStatusCode && mm["manual"]!.GetValue<bool>() && mm["overview"]!.ToString() == $"TMDB overview {tid}" && mm["poster"]!.ToString() == $"/img/tmdb/p{tid}.jpg",
+        $"Fix match: TMDB's description and poster shown ({mm["overview"]} / {mm["poster"]})");
+    await lan.SendAsync(Post(lanBase + $"/api/movies/{k31}/match", new { clear = true })); await Idle31();
+    Check((await Mv(k31))["overview"]!.ToString() == "Corrected summary from Plex.", "Use Plex's match: back to Plex's description");
+    // Forget this movie: only Blockbustarr's record goes; a full refresh brings it back
+    await lan.SendAsync(Post(lanBase + $"/api/movies/{k31}/match", new { id = tid.ToString() })); await Idle31();
+    await lan.SendAsync(Post(lanBase + $"/api/movies/{k31}/confirm", new { on = true }));
+    var fr = await lan.SendAsync(Post(lanBase + $"/api/movies/{k31}/forget", new { }));
+    Check(fr.IsSuccessStatusCode && (await lan.GetAsync(lanBase + $"/api/movies/{k31}")).StatusCode == HttpStatusCode.NotFound, "Forget this movie removes it from Blockbustarr");
+    Check(!lib.Data.MovieMatches.ContainsKey(k31) && !lib.Data.ConfirmedMatches.ContainsKey("movie:" + k31), "its Fix match and confirmation are cleared");
+    Check(plexMovies.Any(x => x!["ratingKey"]!.ToString() == k31), "Plex untouched");
+    Check((await lan.SendAsync(Post(lanBase + "/api/movies/999999/forget", new { }))).StatusCode == HttpStatusCode.NotFound, "forget unknown movie: 404");
+    Check((await lan.SendAsync(Post(lanBase + "/api/movies/5001/forget", new { }, header: false))).StatusCode == HttpStatusCode.Forbidden, "forget needs the app header");
+    await Full31();
+    var back31 = await Mv(k31);
+    Check(back31["overview"]!.ToString() == "Corrected summary from Plex." && !back31["manual"]!.GetValue<bool>() && back31["tmdbId"]!.GetValue<int>() == tid, "full refresh adds it back fresh from Plex");
+    // put things back
+    if (oldSum == null) pm.Remove("summary"); else pm["summary"] = oldSum;
+    if (oldRating == null) pm.Remove("userRating"); else pm["userRating"] = oldRating;
+    pm.Remove("thumb");
+    await Full31();
 }
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();
