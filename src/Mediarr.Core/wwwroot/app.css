@@ -515,3 +515,6 @@ a.btn.disabled { pointer-events: none; opacity: .5; }
 /* 2.3.1 Forget this movie */
 .note.forgetbox { display: flex; flex-direction: column; gap: 10px; color: var(--text); border: 1px solid var(--missing-soft); }
 .note.forgetbox .row { display: flex; gap: 8px; }
+/* 2.3.2 No listing exists */
+.note.nolisting { color: var(--muted); }
+.note.warn .btn { margin-left: 6px; vertical-align: middle; }

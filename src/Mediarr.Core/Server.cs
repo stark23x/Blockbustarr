@@ -45,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.3.1";
+    public const string Version = "2.3.2";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;
@@ -817,6 +817,31 @@ public sealed class MediarrServer : IAsyncDisposable
                 else { var sh = d.Shows.FirstOrDefault(x => x.Key == key); if (sh == null) return Results.NotFound(); sig = Analysis.MatchSig(sh); }
                 if (on && sig == null) return Results.Json(new { error = "There's no match to confirm yet." }, statusCode: 400);
                 _store.SetConfirmed(isMovie, key, on ? sig : null);
+                return Results.Json(new { ok = true });
+            });
+        }
+
+        // ---------- 2.3.2: "No listing exists" (movies and shows with no match anywhere)
+        foreach (var kind in new[] { "movies", "shows" })
+        {
+            var isMovie = kind == "movies";
+            app.MapPost($"/api/{kind}/{{key}}/nolisting", async (string key, HttpContext c) =>
+            {
+                var d = _store.Data; var on = (await Body(c))?["on"] is JsonValue v && v.TryGetValue<bool>(out var o) ? o : true;
+                string sig;
+                if (isMovie)
+                {
+                    var m = d.Movies.FirstOrDefault(x => x.Key == key); if (m == null) return Results.NotFound();
+                    if (on && m.TmdbId != null) return Results.Json(new { error = "This movie has a TMDB match, so it has a listing." }, statusCode: 400);
+                    sig = Refresher.MovieMatchKey(m, d);
+                }
+                else
+                {
+                    var s = d.Shows.FirstOrDefault(x => x.Key == key); if (s == null) return Results.NotFound();
+                    if (on && s.Episodes.Count > 0) return Results.Json(new { error = "This show has an episode list, so it has a listing." }, statusCode: 400);
+                    sig = Refresher.MatchKey(s, d);
+                }
+                _store.SetNoListing(isMovie, key, on ? sig : null);
                 return Results.Json(new { ok = true });
             });
         }

@@ -118,6 +118,17 @@
     if (o.tmdb && /^\d{1,10}$/.test(String(o.tmdb))) links.push(['TMDB', `https://www.themoviedb.org/${o.tmdbKind || 'tv'}/${o.tmdb}`]);
     return links.map(([t, href]) => h('a', { class: 'btn sm', href, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), t));
   }
+  // 2.3.2 "No listing exists": a button for the warning, and the quiet line with Undo once marked
+  function noListingBtn(url, what) {
+    return h('button', { class: 'btn sm', title: `Stop warning and stop looking ${what} up. It stays in your library.`, onclick: async e => {
+      e.currentTarget.disabled = true;
+      try { await api(url, { on: true }); toast('Marked as having no listing.'); route(); } catch (x) { toast(x.message); e.currentTarget.disabled = false; }
+    } }, icon('check'), 'No listing exists');
+  }
+  function noListingNote(url) {
+    return h('div', { class: 'note nolisting' }, 'You marked this as having no listing, so Blockbustarr doesn\'t look it up. ',
+      h('a', { href: '#', onclick: async e => { e.preventDefault(); try { await api(url, { on: false }); toast('Looking it up again on the next refresh.'); route(); } catch (x) { toast(x.message); } } }, 'Undo'));
+  }
   const pill = (state, text) => h('span', { class: 'pill st-' + (state === 'skipped' || state === 'ignored' || state === 'watched' ? 'tba' : state), text: text || STATE_TEXT[state] || state });
   function toast(text) {
     const t = h('div', { class: 'toast', role: 'status', text }); document.body.append(t);
@@ -412,10 +423,10 @@
       const counts = {
         all: list.length, missing: list.filter(s => s.missing > 0 && s.monitored).length,
         soon: list.filter(s => s.next && s.monitored).length, unmon: list.filter(s => !s.monitored).length,
-        problems: list.filter(s => s.error).length, suspect: list.filter(s => s.suspect).length
+        problems: list.filter(s => s.error).length, suspect: list.filter(s => s.suspect).length, nolisting: list.filter(s => s.noListing).length
       };
       let items = list.filter(s => matchQ(s.title) &&
-        (f === 'all' || (f === 'missing' && s.missing > 0 && s.monitored) || (f === 'soon' && s.next && s.monitored) || (f === 'unmon' && !s.monitored) || (f === 'problems' && s.error) || (f === 'suspect' && s.suspect)));
+        (f === 'all' || (f === 'missing' && s.missing > 0 && s.monitored) || (f === 'soon' && s.next && s.monitored) || (f === 'unmon' && !s.monitored) || (f === 'problems' && s.error) || (f === 'suspect' && s.suspect) || (f === 'nolisting' && s.noListing)));
       const by = ui.shows.sort;
       items.sort((a, b) => by === 'missing' ? b.missing - a.missing || cmpTitle(a, b)
         : by === 'next' ? (a.next ? a.next.air : '9') .localeCompare(b.next ? b.next.air : '9') || cmpTitle(a, b)
@@ -425,6 +436,7 @@
       const defs = [['all', 'All', counts.all], ['missing', 'Missing episodes', counts.missing], ['soon', 'Upcoming', counts.soon], ['unmon', 'Not monitored', counts.unmon]];
       if (counts.suspect) defs.push(['suspect', 'Check match', counts.suspect]);
       if (counts.problems) defs.push(['problems', 'No episode list', counts.problems]);
+      if (counts.nolisting) defs.push(['nolisting', 'No listing', counts.nolisting]);
       const sortSel = h('select', { 'aria-label': 'Sort' },
         [['title', 'Title'], ['missing', 'Most missing'], ['next', 'Next airing'], ['added', 'Date added'], ['size', 'Size on disk']].map(([v, t]) => h('option', { value: v, text: t, selected: v === by })));
       sortSel.addEventListener('change', () => { ui.shows.sort = sortSel.value; draw(); });
@@ -818,11 +830,13 @@
       h('a', { href: '', onclick: e => { e.preventDefault(); matchPanel.hidden = false; matchPanel.querySelector('input').focus(); } }, 'Fix match'), ' ',
       confirmButton(`/api/shows/${encodeURIComponent(s.key)}/confirm`)));
     if (d.byDate > 0) c.append(h('div', { class: 'note', text: `${d.byDate} episode${d.byDate === 1 ? ' was' : 's were'} matched by air date and order, because Plex numbers or dates them differently from ${s.source}. Plex's number is shown next to them where it differs.` }));
-    if (s.error) c.append(h('div', { class: 'note warn', text: s.error }));
+    const nlUrl = `/api/shows/${encodeURIComponent(s.key)}/nolisting`;
+    if (s.noListing) c.append(noListingNote(nlUrl));
+    else if (s.error) c.append(h('div', { class: 'note warn' }, h('span', { text: s.error + ' ' }), !d.seasons.length ? noListingBtn(nlUrl, 'this show') : null));
     if (d.extras.length) c.append(h('div', { class: 'note' },
       `In Plex but not in the ${s.source || 'episode'} list: `, d.extras.map(x => epCode(x.s, x.e)).join(', '),
       '. This usually means Plex numbers this show differently (for example DVD or absolute order).'));
-    if (!d.seasons.length && !s.error) c.append(emptyState('tv', 'No episodes yet', 'The episode list is empty. Refresh to check again.'));
+    if (!d.seasons.length && !s.error && !s.noListing) c.append(emptyState('tv', 'No episodes yet', 'The episode list is empty. Refresh to check again.'));
     const seasons = [...d.seasons].reverse();
     const offCount = d.seasons.filter(x => !x.monitored).length;
     if (d.seasons.length > 1) c.append(h('div', { class: 'toolbar season-tools' },
@@ -982,7 +996,7 @@
     const draw = () => {
       const f = ui.movies.filter;
       const by = ui.movies.sort || 'title';
-      const items = list.filter(m => matchQ(m.title) && (f === 'all' || (f === 'col' && m.collectionId) || (f === 'nomatch' && !m.tmdbId) || (f === 'suspect' && m.suspect)));
+      const items = list.filter(m => matchQ(m.title) && (f === 'all' || (f === 'col' && m.collectionId) || (f === 'nomatch' && !m.tmdbId && !m.noListing) || (f === 'nolisting' && m.noListing) || (f === 'suspect' && m.suspect)));
       items.sort((a, b) => by === 'added' ? (b.added || 0) - (a.added || 0) || cmpTitle(a, b)
         : by === 'size' ? (b.size || 0) - (a.size || 0) || cmpTitle(a, b)
         : by === 'year' ? (b.year || 0) - (a.year || 0) || cmpTitle(a, b)
@@ -990,7 +1004,9 @@
       const sortSel = h('select', { 'aria-label': 'Sort' },
         [['title', 'Title'], ['added', 'Date added'], ['size', 'Size on disk'], ['year', 'Year']].map(([v, t]) => h('option', { value: v, text: t, selected: v === by })));
       sortSel.addEventListener('change', () => { ui.movies.sort = sortSel.value; draw(); });
-      const mdefs = [['all', 'All', list.length], ['col', 'In a collection', list.filter(m => m.collectionId).length], ['nomatch', 'No TMDB match', list.filter(m => !m.tmdbId).length]];
+      const mdefs = [['all', 'All', list.length], ['col', 'In a collection', list.filter(m => m.collectionId).length], ['nomatch', 'No TMDB match', list.filter(m => !m.tmdbId && !m.noListing).length]];
+      const nNl = list.filter(m => m.noListing).length;
+      if (nNl) mdefs.push(['nolisting', 'No listing', nNl]);
       const nSus = list.filter(m => m.suspect).length;
       if (nSus) mdefs.push(['suspect', 'Check match', nSus]);
       const tb = h('div', { class: 'toolbar' }, chips(mdefs, f, id => { ui.movies.filter = id; draw(); }), h('div', { class: 'sp' }), sortSel);
@@ -1003,7 +1019,7 @@
           h('div', { class: 'meta' }, h('div', { class: 't', text: m.title }),
             h('div', { class: 's', text: [by === 'added' ? 'Added ' + fmtAdded(m.added) : m.year, m.size ? fmtSize(m.size) : null].filter(Boolean).join(' · ') }),
             fileTags(m),
-            m.tmdbId ? null : h('div', { class: 's', text: m.error || 'No TMDB match' })));
+            m.tmdbId ? null : h('div', { class: 's', text: m.noListing ? 'No listing' : m.error || 'No TMDB match' })));
         return card;
       }, by === 'title');
       const letters = items.length && by === 'title' ? letterBar(items) : null;
@@ -1050,7 +1066,8 @@
       overview(m.overview),
       dates.length ? h('div', { class: 'sdates' }, dates.map(([k, v]) => h('span', { class: 'rdate' + (v <= new Date().toISOString().slice(0, 10) ? '' : ' main') }, h('b', { text: k }), ' ' + fmtDate(v, true)))) : h('div', { class: 'dim', text: 'No release date yet.' }),
       m.collections.length ? h('div', {}, 'Part of ', m.collections.map((x, i) => [i ? ', ' : '', h('a', { href: '#/collection/' + x.id, text: x.name }), x.monitored ? '' : h('span', { class: 'ep', text: ' (not monitored)' })])) : null,
-      h('div', { class: 'links' }, extLinks({ imdb: m.imdb, tmdb: m.id, tmdbKind: 'movie' })),
+      h('div', { class: 'links' }, extLinks({ imdb: m.imdb, tmdb: m.id, tmdbKind: 'movie' }),
+        m.watching ? h('a', { class: 'btn sm', href: '#/soon/watching', title: 'Open your Coming Soon watch list' }, icon('eye'), 'Watch list') : null),
       h('div', { class: 'matchline' }, refresh, watchBtn, ...ignoreBtns))));
     if (m.error) c.append(h('div', { class: 'note warn', text: m.error }));
   }
@@ -1096,7 +1113,7 @@
         h('button', { class: 'btn sm', title: 'Clear what Blockbustarr has saved for this movie. Files and Plex aren\'t touched.', onclick: () => { forget.hidden = !forget.hidden; } }, icon('x'), 'Forget this movie')))));
     // 2.3.1: "Forget this movie" — two clicks; only Blockbustarr's own record goes
     const forget = h('div', { class: 'note forgetbox', hidden: true },
-      h('div', { text: `Forget "${m.title}"? This only clears what Blockbustarr has saved for it: its details, cached poster, your Fix match and "This match is right". Your files and Plex are not touched. It disappears from Blockbustarr until the next full refresh, which adds it back fresh from Plex.` }),
+      h('div', { text: `Forget "${m.title}"? This only clears what Blockbustarr has saved for it: its details, cached poster, your Fix match, "This match is right" and any "No listing" mark. Your files and Plex are not touched. It disappears from Blockbustarr until the next full refresh, which adds it back fresh from Plex.` }),
       h('div', { class: 'row' },
         h('button', { class: 'btn sm danger', onclick: async e => {
           e.currentTarget.disabled = true;
@@ -1106,7 +1123,9 @@
         h('button', { class: 'btn sm', onclick: () => { forget.hidden = true; } }, 'Cancel')));
     c.append(forget);
     c.append(panel);
-    if (m.error) c.append(h('div', { class: 'note warn', text: m.error }));
+    const nlUrl = `/api/movies/${encodeURIComponent(m.key)}/nolisting`;
+    if (m.noListing) c.append(noListingNote(nlUrl));
+    else if (m.error) c.append(h('div', { class: 'note warn' }, h('span', { text: m.error + ' ' }), !m.tmdbId ? noListingBtn(nlUrl, 'this movie') : null));
     if (m.suspect) c.append(h('div', { class: 'note warn' },
       `This match may be wrong: Plex calls it "${m.title}"${m.year ? ' (' + m.year + ')' : ''}, TMDB calls it "${m.sourceTitle}"${m.sourceYear ? ' (' + m.sourceYear + ')' : ''}. `,
       h('a', { href: '', onclick: e => { e.preventDefault(); panel.hidden = false; panel.querySelector('input').focus(); } }, 'Fix match'), ' ',
@@ -1564,7 +1583,7 @@
     // Titles from your Coming Soon watch list that are out now but not in Plex
     for (const w of d.watching || []) {
       if (w.kind === 'tv') eps.push({ href: '#/soon/watching', show: w.title, s: 0, e: 0, epText: w.dateKind || 'Premiere', title: 'From your Coming Soon watch list' + (w.network ? ' · ' + w.network : ''), air: w.date || '' });
-      else movies.push({ href: '#/soon/watching', collection: 'Coming Soon watch list', title: w.title, release: w.date || '' });
+      else movies.push({ colHref: '#/soon/watching', collection: 'Coming Soon watch list', title: w.title, release: w.date || '', tmdbId: w.id });
     }
     const M = ui.missing;
     const sizes = [20, 40, 80];
@@ -1609,9 +1628,9 @@
               h('td', { class: 'c-title', text: r.title }),
               h('td', { class: 'c-air dim', text: r.air ? fmtDate(r.air) : '' }))
           : h('tr', {},
-              h('td', { class: 'c-title' }, h('a', { href: r.href || '#/tmdbmovie/' + r.tmdbId, text: r.title, title: 'Details' }),
+              h('td', { class: 'c-title' }, h('a', { href: r.tmdbId ? '#/tmdbmovie/' + r.tmdbId : r.href, text: r.title, title: 'Details' }),
                 r.tmdbId ? h('a', { class: 'extlink', href: 'https://www.themoviedb.org/movie/' + r.tmdbId, target: '_blank', rel: 'noopener noreferrer', title: 'Open on TMDB' }, 'TMDB') : null),
-              h('td', { class: 'c-collection' }, h('a', { href: r.href || '#/collection/' + r.id, text: r.collection })),
+              h('td', { class: 'c-collection' }, h('a', { href: r.colHref || r.href || '#/collection/' + r.id, text: r.collection })),
               h('td', { class: 'c-release dim', text: r.release ? fmtDate(r.release) : '' })));
         out.append(h('div', { class: 'panel wanted' }, h('table', { class: 'wanted-table ' + tab }, h('thead', {}, head), h('tbody', {}, trs))));
         // Pager: first / previous / numbers / next / last, count, and items per page

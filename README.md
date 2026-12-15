@@ -24,6 +24,7 @@ It **only reads** from Plex. The one exception is your star rating: if you click
   - Tracking modes per show: *All episodes*, *Watch and delete* (only episodes newer than the last one you had count as missing), *Recent only* and *Upcoming only*.
   - **Fix match** lets you pick a different TVDB, TVMaze, TMDB or IMDb entry and episode order, and choose whether episodes match by number or by air date.
   - **This match is right** silences a "this match may be wrong" warning when you've checked the match yourself (shows and movies).
+  - **No listing exists** quiets the warning for fan edits, home videos and anything else with no listing anywhere, and stops Blockbustarr looking it up (shows and movies).
   - **Covered by another episode**, for when one file holds two shows' episodes.
   - Shows whose files you delete after watching stay tracked, and come back when Plex adds them again (on the next refresh, or right away with the show's own Refresh). **Add a show** tracks a show that isn't in Plex at all.
 - **Movies and Collections**

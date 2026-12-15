@@ -255,3 +255,13 @@ Same pages in the desktop window and in any browser on the network.
 - "Forget this movie" (movie page, two clicks): POST /api/movies/{key}/forget removes only Blockbustarr's record, its Fix
   match, its "match is right" and its cached poster files (p{key}_*.jpg in the app's posters folder). Never files or Plex.
   Refused (409) while a refresh runs. The next full refresh adds it back from Plex. Reported with Unwelcome (2023).
+
+## 2.3.2
+- Missing Movies: watch-list movies now open the local page (#/tmdbmovie/{w.id}) with a TMDB link; the "Coming Soon
+  watch list" cell links to #/soon/watching. Missing-movie pages show a "Watch list" button when it's on the watch list.
+- "No listing exists" (movies with no TMDB id, shows with no episode list): POST /api/movies|shows/{key}/nolisting {on}.
+  LibraryData.NoListing ("movie:key"/"show:key" → MovieMatchKey/MatchKey at marking). Refresh skips lookups (episode
+  lists, TMDB links, movie collections) while the ids/match key is unchanged, even on "everything". API sends
+  error=null + noListing=true; pages show "You marked this as having no listing · Undo"; "No listing" filter chips.
+  Cleared by Undo, Forget this movie, removing/rekeying a show, and automatically once a match exists (movie TmdbId /
+  show episodes) in Publish/UpdateMovie/UpdateShow.

@@ -1062,6 +1062,61 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     pm.Remove("thumb");
     await Full31();
 }
+
+// ---------- 2.3.2: "No listing exists" for movies and shows; watch-list movies on Missing carry their TMDB id
+{
+    async Task Idle32() { await Task.Delay(300); for (int i = 0; i < 300 && (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status"))!["refresh"]!["running"]!.GetValue<bool>(); i++) await Task.Delay(100); }
+    async Task Full32(bool all = false) { await Idle32(); await lan.SendAsync(Post(lanBase + "/api/refresh", new { everything = all })); await Idle32(); }
+    // a fan edit: a Plex movie with no ids at all
+    plexMovies.Add(new JsonObject { ["ratingKey"] = "5900", ["title"] = "My Fan Edit", ["year"] = 2020, ["addedAt"] = 1710000000L,
+        ["Media"] = new JsonArray(new JsonObject { ["videoResolution"] = "1080", ["Part"] = new JsonArray(new JsonObject { ["size"] = 1000000L, ["file"] = @"W:\Movies\My Fan Edit\My Fan Edit.mkv" }) }) });
+    await Full32();
+    var fe = await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/movies/5900");
+    Check(fe!["error"] != null && !fe["noListing"]!.GetValue<bool>(), "fan edit movie: warned before marking");
+    var mvAll = (await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/movies"))!;
+    var withMatch = mvAll.First(x => x!["tmdbId"] != null)!["key"]!.ToString();
+    Check((await lan.SendAsync(Post(lanBase + $"/api/movies/{withMatch}/nolisting", new { on = true }))).StatusCode == HttpStatusCode.BadRequest, "can't mark a matched movie as having no listing");
+    Check((await lan.SendAsync(Post(lanBase + "/api/movies/5900/nolisting", new { on = true }, header: false))).StatusCode == HttpStatusCode.Forbidden, "no-listing needs the app header");
+    Check((await lan.SendAsync(Post(lanBase + "/api/movies/5900/nolisting", new { on = true }))).IsSuccessStatusCode, "mark movie: no listing");
+    fe = await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/movies/5900");
+    Check(fe!["error"] == null && fe["noListing"]!.GetValue<bool>(), "marked movie: no warning, marked");
+    var fetched0 = lib.Data.Movies.First(x => x.Key == "5900").MetaFetchedUtc;
+    await Full32(all: true);
+    var mr32 = lib.Data.Movies.First(x => x.Key == "5900");
+    Check(mr32.NoListing && mr32.MetaFetchedUtc == fetched0, "marked movie isn't looked up, even on a full 'everything' refresh");
+    var files = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?q=Fan%20Edit"))!;
+    Check(files["total"]!.GetValue<int>() == 1, "marked movie still in Advanced search");
+    // Plex finds an id later: the mark goes by itself
+    var fan = plexMovies.First(x => x!["ratingKey"]!.ToString() == "5900")!.AsObject();
+    fan["Guid"] = new JsonArray(new JsonObject { ["id"] = $"tmdb://{owned[0]}" });
+    await Full32();
+    Check(!lib.Data.NoListing.ContainsKey("movie:5900") && !lib.Data.Movies.First(x => x.Key == "5900").NoListing, "mark clears itself when Plex gets an id");
+    // Undo and Forget clear it
+    fan.Remove("Guid"); await Full32();
+    await lan.SendAsync(Post(lanBase + "/api/movies/5900/nolisting", new { on = true }));
+    await lan.SendAsync(Post(lanBase + "/api/movies/5900/nolisting", new { on = false }));
+    Check(!lib.Data.NoListing.ContainsKey("movie:5900") && (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/movies/5900"))!["error"] != null, "Undo: warned again");
+    await lan.SendAsync(Post(lanBase + "/api/movies/5900/nolisting", new { on = true }));
+    await lan.SendAsync(Post(lanBase + "/api/movies/5900/forget", new { }));
+    Check(!lib.Data.NoListing.ContainsKey("movie:5900"), "Forget this movie clears the mark");
+    plexMovies.Remove(plexMovies.First(x => x!["ratingKey"]!.ToString() == "5900")); await Full32();
+
+    // a show with no listing (Family Videos has no ids)
+    var fv = lib.Data.Shows.First(x => x.Title == "Family Videos");
+    var shList = (await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/shows"))!;
+    var withEps = shList.First(x => x!["error"] == null && x["key"]!.ToString() != fv.Key)!["key"]!.ToString();
+    Check((await lan.SendAsync(Post(lanBase + $"/api/shows/{withEps}/nolisting", new { on = true }))).StatusCode == HttpStatusCode.BadRequest, "can't mark a show that has an episode list");
+    Check((await lan.SendAsync(Post(lanBase + $"/api/shows/{fv.Key}/nolisting", new { on = true }))).IsSuccessStatusCode, "mark show: no listing");
+    var fvs = (await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/shows"))!.First(x => x!["key"]!.ToString() == fv.Key)!;
+    Check(fvs["error"] == null && fvs["noListing"]!.GetValue<bool>(), "marked show: out of 'No episode list', marked");
+    var sf0 = lib.Data.Shows.First(x => x.Key == fv.Key).MetaFetchedUtc;
+    await Full32(all: true);
+    Check(lib.Data.Shows.First(x => x.Key == fv.Key).MetaFetchedUtc == sf0 && lib.Data.Shows.First(x => x.Key == fv.Key).NoListing, "marked show isn't looked up, even on 'everything'");
+    await lan.SendAsync(Post(lanBase + $"/api/shows/{fv.Key}/nolisting", new { on = false }));
+    Check(!lib.Data.NoListing.ContainsKey("show:" + fv.Key), "show Undo clears the mark");
+    await Full32(all: true);
+    Check(lib.Data.Shows.First(x => x.Key == fv.Key).MetaFetchedUtc != sf0, "after Undo it's looked up again");
+}
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();
 int MissingMovies() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();

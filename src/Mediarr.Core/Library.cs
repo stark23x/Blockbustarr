@@ -44,6 +44,12 @@ public sealed class LibraryStore
             next.ShowMatchBy = new(_data.ShowMatchBy);
             next.CoveredEps = _data.CoveredEps.ToDictionary(k => k.Key, v => new Dictionary<string, CoverRef>(v.Value));
             next.ConfirmedMatches = new(_data.ConfirmedMatches);
+            next.NoListing = new(_data.NoListing);
+            // 2.3.2: a "no listing" mark goes away by itself once a match turns up
+            foreach (var sh in next.Shows) if (sh.Episodes.Count > 0) next.NoListing.Remove("show:" + sh.Key);
+            foreach (var mv in next.Movies) if (mv.TmdbId != null) next.NoListing.Remove("movie:" + mv.Key);
+            foreach (var sh in next.Shows) sh.NoListing = next.NoListing.ContainsKey("show:" + sh.Key);
+            foreach (var mv in next.Movies) mv.NoListing = next.NoListing.ContainsKey("movie:" + mv.Key);
             foreach (var sh in next.Shows) { sh.MatchBy = next.ShowMatchBy.GetValueOrDefault(sh.Key); sh.Covered = CoveredLabels(next, sh.Key); sh.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("show:" + sh.Key); }
             foreach (var mv in next.Movies) mv.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("movie:" + mv.Key);
             next.UnmonitoredSeasons = _data.UnmonitoredSeasons.ToDictionary(k => k.Key, v => new HashSet<int>(v.Value));
@@ -100,6 +106,8 @@ public sealed class LibraryStore
     {
         var i = d.Movies.FindIndex(x => x.Key == rec.Key);
         rec.ConfirmedSig = d.ConfirmedMatches.GetValueOrDefault("movie:" + rec.Key);
+        if (rec.TmdbId != null) d.NoListing.Remove("movie:" + rec.Key);
+        rec.NoListing = d.NoListing.ContainsKey("movie:" + rec.Key);
         if (i >= 0) d.Movies[i] = rec;
         if (col != null) d.Collections[col.Id] = col;
     });
@@ -113,6 +121,8 @@ public sealed class LibraryStore
         rec.MatchBy = d.ShowMatchBy.GetValueOrDefault(rec.Key);
         rec.Covered = CoveredLabels(d, rec.Key);
         rec.ConfirmedSig = d.ConfirmedMatches.GetValueOrDefault("show:" + rec.Key);
+        if (rec.Episodes.Count > 0) d.NoListing.Remove("show:" + rec.Key);
+        rec.NoListing = d.NoListing.ContainsKey("show:" + rec.Key);
         BumpHw(rec);
         if (i >= 0) d.Shows[i] = rec;
     });
@@ -132,6 +142,7 @@ public sealed class LibraryStore
         Move(d.ShowModes, from, to); Move(d.ShowMatches, from, to); Move(d.UnmonitoredSeasons, from, to);
         Move(d.ShowMatchBy, from, to); Move(d.ShowOrders, from, to); Move(d.CoveredEps, from, to);
         Move(d.ConfirmedMatches, "show:" + from, "show:" + to);
+        Move(d.NoListing, "show:" + from, "show:" + to);
         foreach (var m in d.CoveredEps.Values) foreach (var c in m.Values) if (c.Show == from) c.Show = to;
     }
     public void RekeyShow(string from, string to) => Mutate(d => { Rekey(d, from, to); d.Shows.RemoveAll(x => x.Key == from); });
@@ -142,6 +153,7 @@ public sealed class LibraryStore
         d.Shows.RemoveAll(x => x.Key == key);
         d.UnmonitoredShows.Remove(key); d.ShowModes.Remove(key); d.ShowMatches.Remove(key); d.UnmonitoredSeasons.Remove(key);
         d.ShowMatchBy.Remove(key); d.ShowOrders.Remove(key); d.CoveredEps.Remove(key); d.ConfirmedMatches.Remove("show:" + key);
+        d.NoListing.Remove("show:" + key);
     });
 
     /// <summary>2.3.1 "Forget this movie": drop only Blockbustarr's own record of it (never files or Plex). The next full refresh adds it back from Plex.</summary>
@@ -151,10 +163,19 @@ public sealed class LibraryStore
         Mutate(d =>
         {
             found = d.Movies.RemoveAll(x => x.Key == key) > 0;
-            d.MovieMatches.Remove(key); d.ConfirmedMatches.Remove("movie:" + key);
+            d.MovieMatches.Remove(key); d.ConfirmedMatches.Remove("movie:" + key); d.NoListing.Remove("movie:" + key);
         });
         return found;
     }
+
+    /// <summary>2.3.2 "No listing exists": stop looking this up (sig = its ids/match key then); null clears the mark.</summary>
+    public void SetNoListing(bool movie, string key, string? sig) => Mutate(d =>
+    {
+        var k = (movie ? "movie:" : "show:") + key;
+        if (sig == null) d.NoListing.Remove(k); else d.NoListing[k] = sig;
+        if (movie) foreach (var m in d.Movies.Where(x => x.Key == key)) m.NoListing = sig != null;
+        else foreach (var s in d.Shows.Where(x => x.Key == key)) s.NoListing = sig != null;
+    });
 
     /// <summary>"This match is right": remember the current match (sig) so its warning stays hidden; null forgets it.</summary>
     public void SetConfirmed(bool movie, string key, string? sig) => Mutate(d =>
@@ -373,6 +394,7 @@ public sealed class Refresher
         var now = DateTime.UtcNow;
         bool Due(ShowRec s)
         {
+            if (next.NoListing.TryGetValue("show:" + s.Key, out var nl) && nl == MatchKey(s, next)) return false;   // 2.3.2: you said no listing exists
             if (everything || s.MetaFetchedUtc == null || s.MetaIdsKey != MatchKey(s, next)) return true;
             if (s.MetaError == null && s.SourceTitle == null) return true;   // one-time: older versions didn't save the matched title
             var age = now - s.MetaFetchedUtc.Value;
@@ -395,7 +417,7 @@ public sealed class Refresher
         // TMDB ids for the TMDB links, when Plex doesn't have them (looked up once per show).
         if (tmdb.Enabled)
         {
-            var need = shows.Where(s => s.TmdbId == null && !s.TmdbTried).ToList();
+            var need = shows.Where(s => s.TmdbId == null && !s.TmdbTried && !next.NoListing.ContainsKey("show:" + s.Key)).ToList();
             Status.Phase = "TMDB links"; Status.Done = 0; Status.Total = need.Count;
             await Parallel.ForEachAsync(need, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (s, c) =>
             {
@@ -415,7 +437,7 @@ public sealed class Refresher
 
         // 3. Movie collections
         if (!tmdb.Enabled) { Status.Warnings.Add("No TMDB key, so movie collections were skipped."); return; }
-        var mdue = movies.Where(m => everything || m.MetaFetchedUtc == null || now - m.MetaFetchedUtc > TimeSpan.FromDays(60)
+        var mdue = movies.Where(m => !(next.NoListing.TryGetValue("movie:" + m.Key, out var nl) && nl == MovieMatchKey(m, next))).Where(m => everything || m.MetaFetchedUtc == null || now - m.MetaFetchedUtc > TimeSpan.FromDays(60)
                                      || m.MetaMatchKey != MovieMatchKey(m, next) || (m.MetaError == null && m.TmdbId != null && m.SourceTitle == null)).ToList();
         Status.Phase = "Movie collections"; Status.Done = 0; Status.Total = mdue.Count;
         var cols = next.Collections;
@@ -671,7 +693,7 @@ public sealed class Refresher
         return (null, null);
     }
 
-    static string MovieMatchKey(MovieRec m, LibraryData d) =>
+    internal static string MovieMatchKey(MovieRec m, LibraryData d) =>
         IdsKey(m.Ids) + (d.MovieMatches.TryGetValue(m.Key, out var id) ? $"|match={id}" : "");
 
     /// <summary>Gets a movie's TMDB match (manual if set, else from Plex's ids), its TMDB title/year and collection.</summary>
@@ -743,7 +765,7 @@ public sealed class Refresher
         _tvmazeBase == null ? new TvMazeClient(_http) : new TvMazeClient(_http, _tvmazeBase),
         _tmdbBase == null ? new TmdbClient(_http, _settings.TmdbKey) : new TmdbClient(_http, _settings.TmdbKey, _tmdbBase));
 
-    static string MatchKey(ShowRec s, LibraryData d) =>
+    internal static string MatchKey(ShowRec s, LibraryData d) =>
         IdsKey(s.Ids) + (d.ShowMatches.TryGetValue(s.Key, out var m) ? $"|match={m.Source}:{m.Id}" : "") +
         (OrderFor(s, d) is var o && o != "official" ? "|order=" + o : "");
 

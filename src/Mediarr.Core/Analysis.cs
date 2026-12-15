@@ -212,7 +212,7 @@ public static class Analysis
             key = s.Key, title = s.Title, sortTitle = s.SortTitle ?? s.Title, year = s.Year, library = s.Library,
             status = s.Status, network = s.Network, monitored, source = s.Source, notInPlex = s.NotInPlex, byHand = s.AddedByHand,
             wdHistory = s.HwAir != null,
-            watchedThrough = mode?.Mode == "watchdelete" ? (s.HwAir ?? (mode.From is string f && DateOnly.TryParse(f, out var fd) ? fd.AddDays(-1).ToString("yyyy-MM-dd") : null)) : null, error = s.MetaError, tracking = ModeJson(mode),
+            watchedThrough = mode?.Mode == "watchdelete" ? (s.HwAir ?? (mode.From is string f && DateOnly.TryParse(f, out var fd) ? fd.AddDays(-1).ToString("yyyy-MM-dd") : null)) : null, error = s.NoListing ? null : s.MetaError, noListing = s.NoListing, tracking = ModeJson(mode),
             added = s.AddedAt, size = s.SizeBytes, imdb = s.ImdbId, tmdb = s.TmdbId,
             seasonsOff = off?.Count ?? 0, sourceId = s.SourceId, plexOrdering = s.PlexOrdering, sourceTitle = s.SourceTitle, sourceYear = s.SourceYear, manual, suspect = !manual && Suspect(s), confirmed = Confirmed(s),
             have = haveN, aired, missing, upcoming, plexEpisodes = s.Have.Count,
@@ -333,7 +333,7 @@ public static class Analysis
             added = m.AddedAt, size = m.SizeBytes, imdb = m.Ids.TryGetValue("imdb", out var mi) ? mi : null,
             sourceTitle = m.SourceTitle, sourceYear = m.SourceYear, manual = d.MovieMatches.ContainsKey(m.Key), suspect = !d.MovieMatches.ContainsKey(m.Key) && Suspect(m),
             collectionId = m.CollectionId, collection = m.CollectionId is int c && colNames.TryGetValue(c, out var n) ? n : null,
-            error = m.MetaError, poster = MoviePoster(d, m),
+            error = m.NoListing ? null : m.MetaError, noListing = m.NoListing, poster = MoviePoster(d, m),
             res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files
         }).ToList();
     }
@@ -353,7 +353,7 @@ public static class Analysis
         return new
         {
             key = m.Key, title = m.Title, year = m.Year, library = m.Library, tmdbId = m.TmdbId, added = m.AddedAt, size = m.SizeBytes,
-            imdb = m.Ids.TryGetValue("imdb", out var im) ? im : null, error = m.MetaError, fetched = m.MetaFetchedUtc,
+            imdb = m.Ids.TryGetValue("imdb", out var im) ? im : null, error = m.NoListing ? null : m.MetaError, noListing = m.NoListing, fetched = m.MetaFetchedUtc,
             sourceTitle = m.SourceTitle, sourceYear = m.SourceYear, manual, suspect = !manual && Suspect(m), confirmed = Confirmed(m),
             poster = MoviePoster(d, m), collection = col,
             res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files, overview = manual && m.SourceSummary != null ? m.SourceSummary : m.Summary ?? m.SourceSummary, rating = m.Rating

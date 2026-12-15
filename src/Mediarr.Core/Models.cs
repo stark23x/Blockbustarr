@@ -40,6 +40,7 @@ public sealed class ShowRec
     public bool AddedByHand { get; set; }               // 2.1.0: added with "Add a show" (key starts with "added-")
     public string? PosterUrl { get; set; }              // poster for shows added by hand (/img/tvmaze|tmdb|tvdb/…)
     public string? HwAir { get; set; }
+    public bool NoListing { get; set; }                  // 2.3.2: mirror of LibraryData.NoListing["show:key"]
     public string? ConfirmedSig { get; set; }           // 2.3.0: mirror of LibraryData.ConfirmedMatches["show:key"]                  // air date of the newest episode ever seen in Plex (Watch and delete)
     public Dictionary<string, string>? Covered { get; set; }  // copy of LibraryData.CoveredEps for this show ("S:E" → label)       // IMDb episodes with no season/episode number (shown, not counted)  // the show's folders as Plex sees them (Plex Location)                // copy of LibraryData.ShowMatchBy for this show, kept in sync by LibraryStore
 }
@@ -101,6 +102,7 @@ public sealed class MovieRec
     public int Files { get; set; }                      // number of versions/files Plex has for the movie
     public string? Hdr { get; set; }                    // "DV · HDR10", "HDR10", "HDR10+", "HLG", "DV" or null
     public List<FileRec>? Fl { get; set; }              // 2.3.0: each file (Advanced search)
+    public bool NoListing { get; set; }                  // 2.3.2: mirror of LibraryData.NoListing["movie:key"]
     public string? ConfirmedSig { get; set; }           // 2.3.0: mirror of LibraryData.ConfirmedMatches["movie:key"]
     public string? HdrSig { get; set; }                 // part ids + sizes when Hdr was last worked out
     public int? CollectionId { get; set; }
@@ -154,6 +156,7 @@ public sealed class LibraryData
     public List<WatchItem> Watching { get; set; } = new();          // "Watch for this" from Coming Soon
     public HashSet<string> UpcomingHidden { get; set; } = new();    // "movie:123" / "tv:456" marked Not interested
     public UpcomingPrefs UpcomingPrefs { get; set; } = new();
+    public Dictionary<string, string> NoListing { get; set; } = new();   // 2.3.2: "show:key"/"movie:key" → ids/match key when you said no listing exists
     public Dictionary<string, string> ConfirmedMatches { get; set; } = new();   // "show:key" / "movie:key" → match you said is right     // show key → TVDB order chosen by the user (official, dvd, absolute, alternate, regional)
 }
 
