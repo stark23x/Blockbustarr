@@ -157,19 +157,42 @@ public static class Analysis
 
     static string FileName(string p) { var i = Math.Max(p.LastIndexOf('\\'), p.LastIndexOf('/')); return i >= 0 ? p[(i + 1)..] : p; }
 
+    static readonly string[] NumWords = { "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty" };
+    static readonly string[] Ordinals = { "", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth" };
+    static readonly string[] Romans = { "", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx" };
+
+    /// <summary>Title key for "may be wrong" checks: lower case, accents folded, brackets/punctuation/leading "the" dropped,
+    /// & = and, and (2.3.3) number words, ordinals and Roman numerals (II..XX, whole words) turned into digits.</summary>
     public static string Norm(string? t)
     {
         if (string.IsNullOrEmpty(t)) return "";
-        t = System.Text.RegularExpressions.Regex.Replace(t.ToLowerInvariant(), @"\([^)]*\)", " ");
+        var folded = new System.Text.StringBuilder();
+        foreach (var ch in t.Normalize(System.Text.NormalizationForm.FormD))
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark) folded.Append(ch);
+        t = folded.ToString().ToLowerInvariant().Replace("ß", "ss").Replace("æ", "ae").Replace("œ", "oe").Replace("ø", "o");
+        t = System.Text.RegularExpressions.Regex.Replace(t, @"\([^)]*\)", " ");
         t = System.Text.RegularExpressions.Regex.Replace(t, "&", " and ");
         t = System.Text.RegularExpressions.Regex.Replace(t, "[^a-z0-9]+", " ").Trim();
-        if (t.StartsWith("the ")) t = t[4..];
-        return t.Replace(" ", "");
+        var words = t.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w =>
+        {
+            var n = Array.IndexOf(NumWords, w); if (n >= 0) return n.ToString();
+            n = Array.IndexOf(Ordinals, w); if (n > 0) return n.ToString();
+            var o = System.Text.RegularExpressions.Regex.Match(w, "^([0-9]+)(st|nd|rd|th)$"); if (o.Success) return o.Groups[1].Value;
+            n = Array.IndexOf(Romans, w); if (n >= 2) return n.ToString();   // "i" stays a word ("I, Robot")
+            return w;
+        }).ToList();
+        if (words.Count > 0 && words[0] == "the") words.RemoveAt(0);
+        return string.Concat(words);
     }
 
     /// <summary>True when the matched show's name or year doesn't look like Plex's — worth a second look.</summary>
     public static bool Suspect(ShowRec s) => Suspect(s.Title, s.Year, s.SourceTitle, s.SourceYear) && !Confirmed(s);
-    public static bool Suspect(MovieRec m) => Suspect(m.Title, m.Year, m.SourceTitle, m.SourceYear) && !Confirmed(m);
+    /// <summary>2.3.3: a movie whose TMDB id came straight from Plex is the same TMDB entry Plex uses, so a title that's
+    /// worded differently isn't a sign of a wrong match. Those only warn on the year; your own Fix matches get the full check.</summary>
+    public static bool Suspect(MovieRec m) => !Confirmed(m) && (m.ManualMatch
+        ? Suspect(m.Title, m.Year, m.SourceTitle, m.SourceYear)
+        : Suspect(m.Title, m.Year, m.SourceTitle == null ? null : m.Title, m.SourceYear));
     /// <summary>What the current match is, so "This match is right" only covers this match (a new match can warn again).</summary>
     public static string? MatchSig(ShowRec s) => s.SourceId == null ? null : $"{s.Source}:{s.SourceId}";
     public static string? MatchSig(MovieRec m) => m.TmdbId == null ? null : $"tmdb:{m.TmdbId}";

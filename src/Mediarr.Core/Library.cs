@@ -49,7 +49,7 @@ public sealed class LibraryStore
             foreach (var sh in next.Shows) if (sh.Episodes.Count > 0) next.NoListing.Remove("show:" + sh.Key);
             foreach (var mv in next.Movies) if (mv.TmdbId != null) next.NoListing.Remove("movie:" + mv.Key);
             foreach (var sh in next.Shows) sh.NoListing = next.NoListing.ContainsKey("show:" + sh.Key);
-            foreach (var mv in next.Movies) mv.NoListing = next.NoListing.ContainsKey("movie:" + mv.Key);
+            foreach (var mv in next.Movies) { mv.NoListing = next.NoListing.ContainsKey("movie:" + mv.Key); mv.ManualMatch = next.MovieMatches.ContainsKey(mv.Key); }
             foreach (var sh in next.Shows) { sh.MatchBy = next.ShowMatchBy.GetValueOrDefault(sh.Key); sh.Covered = CoveredLabels(next, sh.Key); sh.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("show:" + sh.Key); }
             foreach (var mv in next.Movies) mv.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("movie:" + mv.Key);
             next.UnmonitoredSeasons = _data.UnmonitoredSeasons.ToDictionary(k => k.Key, v => new HashSet<int>(v.Value));
@@ -100,7 +100,7 @@ public sealed class LibraryStore
 
     public void AddMovie(MovieRec rec) => Mutate(d => { d.Movies.RemoveAll(x => x.Key == rec.Key); d.Movies.Add(rec); });
     public void SetCollection(CollectionRec col) => Mutate(d => d.Collections[col.Id] = col);
-    public void SetMovieMatch(string key, int? id) => Mutate(d => { if (id == null) d.MovieMatches.Remove(key); else d.MovieMatches[key] = id.Value; });
+    public void SetMovieMatch(string key, int? id) => Mutate(d => { if (id == null) d.MovieMatches.Remove(key); else d.MovieMatches[key] = id.Value; foreach (var m in d.Movies.Where(x => x.Key == key)) m.ManualMatch = id != null; });
 
     public void UpdateMovie(MovieRec rec, CollectionRec? col) => Mutate(d =>
     {
@@ -108,6 +108,7 @@ public sealed class LibraryStore
         rec.ConfirmedSig = d.ConfirmedMatches.GetValueOrDefault("movie:" + rec.Key);
         if (rec.TmdbId != null) d.NoListing.Remove("movie:" + rec.Key);
         rec.NoListing = d.NoListing.ContainsKey("movie:" + rec.Key);
+        rec.ManualMatch = d.MovieMatches.ContainsKey(rec.Key);
         if (i >= 0) d.Movies[i] = rec;
         if (col != null) d.Collections[col.Id] = col;
     });

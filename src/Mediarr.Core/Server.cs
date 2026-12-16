@@ -45,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.3.2";
+    public const string Version = "2.3.3";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;
@@ -1091,7 +1091,7 @@ public sealed class MediarrServer : IAsyncDisposable
         var d = new JsonObject
         {
             ["title"] = title, ["original"] = orig != null && !string.Equals(orig, title, StringComparison.OrdinalIgnoreCase) ? orig : null,
-            ["year"] = rd is { Length: >= 4 } && int.TryParse(rd[..4], out var y) ? y : null, ["runtime"] = J.Int(n, "runtime") is int rt && rt > 0 ? rt : null,
+            ["year"] = UpcomingService.FirstYear(n), ["runtime"] = J.Int(n, "runtime") is int rt && rt > 0 ? rt : null,
             ["overview"] = J.Str(n, "overview"), ["poster"] = Analysis.TmdbImg(J.Str(n, "poster_path")), ["imdb"] = J.Str(n, "imdb_id"),
             ["status"] = J.Str(n, "status"), ["theatrical"] = th, ["digital"] = dg, ["disc"] = dc,
             ["genres"] = new JsonArray(J.Arr(n, "genres").Select(g => J.Str(g, "name")).Where(g => g != null).Select(g => (JsonNode)JsonValue.Create(g)!).ToArray()),

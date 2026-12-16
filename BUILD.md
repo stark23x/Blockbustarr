@@ -265,3 +265,16 @@ Same pages in the desktop window and in any browser on the network.
   error=null + noListing=true; pages show "You marked this as having no listing · Undo"; "No listing" filter chips.
   Cleared by Undo, Forget this movie, removing/rekeying a show, and automatically once a match exists (movie TmdbId /
   show episodes) in Publish/UpdateMovie/UpdateShow.
+
+## 2.3.3
+- Title check (Analysis.Norm): accents folded (FormD), number words zero..twenty, ordinals first..tenth and 1st/2nd..,
+  Roman numerals II..XX as whole words → digits ("I" stays a word). Fixes "Four" vs "4", "Amélie" vs "Amelie".
+- Movies whose TMDB id came from Plex (MovieRec.ManualMatch false) only warn on the year (more than 1 off); a worded
+  differently / renamed release (Apocalypse Cult = Apocalyptic) no longer warns. Manual matches were already exempt.
+- Movie years from TMDB: UpcomingService.FirstYear = earliest premiere/limited/theatrical date in any country
+  (release_dates types 1-3), else release_date. Used for MovieInfo (SourceYear) and #/tmdbmovie pages. Owned movies
+  already show Plex's year. The Evil Dead: 1981.
+- Calendar opens at today: Month scrolls today's week to the top row, Agenda scrolls to today (or the next day with
+  anything). On arriving at the page, Today and switching view; not on the month arrows. A spacer is added when the
+  page is too short to scroll that far. route() keeps prevKey for this.
+- Tests: Dune: Part Three fixture date is now 30 days ahead of the run date (was 2026-12-16 and went "today").

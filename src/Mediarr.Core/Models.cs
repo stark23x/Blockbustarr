@@ -103,6 +103,7 @@ public sealed class MovieRec
     public string? Hdr { get; set; }                    // "DV · HDR10", "HDR10", "HDR10+", "HLG", "DV" or null
     public List<FileRec>? Fl { get; set; }              // 2.3.0: each file (Advanced search)
     public bool NoListing { get; set; }                  // 2.3.2: mirror of LibraryData.NoListing["movie:key"]
+    public bool ManualMatch { get; set; }                // 2.3.3: mirror of LibraryData.MovieMatches.ContainsKey(key)
     public string? ConfirmedSig { get; set; }           // 2.3.0: mirror of LibraryData.ConfirmedMatches["movie:key"]
     public string? HdrSig { get; set; }                 // part ids + sizes when Hdr was last worked out
     public int? CollectionId { get; set; }

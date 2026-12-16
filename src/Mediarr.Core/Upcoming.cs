@@ -145,6 +145,16 @@ public sealed class UpcomingService
 
     static bool InWindow(string? d, string from, string to) => d != null && string.CompareOrdinal(d, from) >= 0 && string.CompareOrdinal(d, to) <= 0;
 
+    /// <summary>2.3.3: the year a movie first showed anywhere (premiere, limited or theatrical, any country), which is
+    /// the year Plex/IMDb use. TMDB's main release_date is sometimes the later wide release (The Evil Dead: 1981 vs 1983).</summary>
+    public static int? FirstYear(JsonNode? n)
+    {
+        var first = J.Arr(n?["release_dates"], "results").SelectMany(c => J.Arr(c, "release_dates"))
+            .Where(r => J.Int(r, "type") is 1 or 2 or 3).Select(r => J.Date(J.Str(r, "release_date"))).Where(d => d != null).OrderBy(d => d).FirstOrDefault();
+        var rd = first ?? J.Str(n, "release_date");
+        return rd is { Length: >= 4 } && int.TryParse(rd[..4], out var y) ? y : null;
+    }
+
     /// <summary>US theater / digital / disc dates from a TMDB movie with release_dates appended (theaters falls back to the main release date).</summary>
     public static (string? Theatrical, string? Digital, string? Disc) ReleaseDates(JsonNode n)
     {

@@ -351,6 +351,7 @@
   const LIST_PAGES = new Set(['shows', 'movies', 'collections', 'missing', 'soon', 'files']);
   const scrollMem = {};
   let curKey = null, lastDetail = null, pressAt = null;
+  let prevKey = null;   // 2.3.3: the page we came from (the calendar jumps to today only when you arrive)
   async function route() {
     const seq = ++routeSeq;
     const parts = (location.hash.replace(/^#\/?/, '') || 'shows').split('/');
@@ -360,6 +361,7 @@
     if (curKey != null && els.content) scrollMem[curKey] = pressAt && pressAt.key === curKey && Date.now() - pressAt.t < 5000 ? pressAt.y : els.content.scrollTop;
     pressAt = null;
     const cameFromDetail = /^(show|movie|collection)\//.test(curKey || '');
+    prevKey = curKey;
     curKey = key;
     if (page === 'show' || page === 'movie' || page === 'collection') lastDetail = '#/' + key;
     const navId = page === 'show' ? 'shows' : page === 'collection' ? 'collections' : page === 'movie' ? 'movies' : page === 'missing' ? (arg === 'movies' ? 'missing/movies' : 'missing/tv') : page;
@@ -1214,6 +1216,7 @@
   async function pageCalendar(c, _, live) {
     setTitle('Calendar');
     const cal = ui.cal;
+    const jump = prevKey !== 'calendar' || cal.jumpNext; cal.jumpNext = false;   // 2.3.3: open at today
     if (!cal.month) { const t = new Date(); cal.month = new Date(t.getFullYear(), t.getMonth(), 1); }
     let from, to, start;
     if (cal.mode === 'month') {
@@ -1229,12 +1232,12 @@
     const label = cal.mode === 'month' ? cal.month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : 'Last 2 weeks and next 2 months';
     const nav = cal.mode === 'month' ? [
       h('button', { class: 'btn icon', 'aria-label': 'Previous month', onclick: () => { cal.month = new Date(cal.month.getFullYear(), cal.month.getMonth() - 1, 1); route(); } }, icon('left')),
-      h('button', { class: 'btn', text: 'Today', onclick: () => { cal.month = null; route(); } }),
+      h('button', { class: 'btn', text: 'Today', onclick: () => { cal.month = null; cal.jumpNext = true; route(); } }),
       h('button', { class: 'btn icon', 'aria-label': 'Next month', onclick: () => { cal.month = new Date(cal.month.getFullYear(), cal.month.getMonth() + 1, 1); route(); } }, icon('right'))] : [];
     c.append(h('div', { class: 'toolbar' }, nav, h('b', { css: { 'font-size': '16px' }, text: label }), h('div', { class: 'sp' }),
       toggle('Include not monitored', cal.all, on => { cal.all = on; route(); }),
       h('div', { class: 'seg' }, [['month', 'grid', 'Month'], ['agenda', 'list', 'Agenda']].map(([v, ic, t]) =>
-        h('button', { class: cal.mode === v ? 'on' : '', onclick: () => { cal.mode = v; store.set('mediarr.calMode', v); route(); } }, icon(ic), t)))));
+        h('button', { class: cal.mode === v ? 'on' : '', onclick: () => { cal.mode = v; cal.jumpNext = true; store.set('mediarr.calMode', v); route(); } }, icon(ic), t)))));
     const byDay = new Map();
     for (const it of items) { if (!byDay.has(it.date)) byDay.set(it.date, []); byDay.get(it.date).push(it); }
     const today = todayStr();
@@ -1259,7 +1262,7 @@
       const ag = h('div', { class: 'agenda' });
       if (!items.length) ag.append(emptyState('cal', 'Nothing scheduled', 'No episodes or movie releases in this range.'));
       for (const [ds, list] of byDay) {
-        ag.append(h('div', { class: 'dhead' + (ds === today ? ' today' : '') }, ds === today ? 'Today · ' : '', fmtDate(ds)));
+        ag.append(h('div', { class: 'dhead' + (ds === today ? ' today' : ''), 'data-date': ds }, ds === today ? 'Today · ' : '', fmtDate(ds)));
         for (const it of list) ag.append(h('a', { class: 'row', href: it.link, css: { 'border-left-color': `var(--${it.state === 'have' ? 'have' : it.state})` } },
           icon(it.kind === 'movie' ? 'movie' : 'tv'),
           h('div', { class: 'grow' }, h('div', {}, h('b', { text: it.title })), h('div', { text: it.sub })),
@@ -1270,6 +1273,17 @@
     }
     c.append(h('div', { class: 'legend' }, [['have', 'In library'], ['missing', 'Missing'], ['today', 'Airs today'], ['upcoming', 'Upcoming'], ['waiting', 'Released, not counted yet'], ['tba', 'No date / not tracked']].map(([k, t]) =>
       h('span', { css: { '--c': `var(--${k})` }, text: t }))));
+    // 2.3.3: on arriving (or Today / switching view), put today's week (Month) or today's heading (Agenda) at the top
+    if (jump) requestAnimationFrame(() => {
+      if (!live()) return;
+      const target = cal.mode === 'month' ? c.querySelector('.cal .day.today')
+        : c.querySelector('.agenda .dhead.today') || [...c.querySelectorAll('.agenda .dhead')].find(x => x.dataset.date >= today);
+      if (!target) return;
+      const box = els.content, off = target.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 8;
+      const room = box.scrollHeight - off;   // leave enough page below so it can actually reach the top
+      if (room < box.clientHeight) c.append(h('div', { class: 'calspace', css: { height: (box.clientHeight - room) + 'px' } }));
+      box.scrollTop = off;
+    });
   }
   function evChip(it) {
     return h('a', { class: `ev ${it.state} ${it.kind}`, href: it.link, title: `${it.title} · ${it.sub} · ${STATE_TEXT[it.state]}` },

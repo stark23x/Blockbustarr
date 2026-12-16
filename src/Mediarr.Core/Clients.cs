@@ -374,10 +374,9 @@ public sealed class TmdbClient
     /// <summary>Title, year and collection of a TMDB movie. Throws KeyNotFound if the movie doesn't exist.</summary>
     public async Task<MovieInfo> MovieInfoAsync(int tmdbId, CancellationToken ct)
     {
-        var n = await Get($"/movie/{tmdbId}", ct) ?? throw new KeyNotFoundException($"TMDB has no movie {tmdbId}");
+        var n = await Get($"/movie/{tmdbId}?append_to_response=release_dates", ct) ?? throw new KeyNotFoundException($"TMDB has no movie {tmdbId}");
         var c = n["belongs_to_collection"] as JsonObject;
-        var rd = J.Str(n, "release_date");
-        return new MovieInfo(J.Str(n, "title"), rd is { Length: >= 4 } && int.TryParse(rd[..4], out var y) ? y : null, J.Str(n, "poster_path"),
+        return new MovieInfo(J.Str(n, "title"), UpcomingService.FirstYear(n), J.Str(n, "poster_path"),
             J.Str(n, "imdb_id"), J.Int(c, "id"), c == null ? null : J.Str(c, "name") ?? "Collection", c == null ? null : J.Str(c, "poster_path"), J.Str(n, "overview"));
     }
 

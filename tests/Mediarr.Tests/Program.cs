@@ -91,7 +91,7 @@ var cols = new Dictionary<int, (string Name, (int Id, string Title, string Date)
 {
     [264] = ("Back to the Future Collection", new[] { (105, "Back to the Future", "1985-07-03"), (165, "Back to the Future Part II", "1989-11-22"), (196, "Back to the Future Part III", "1990-05-25") }),
     [119] = ("The Lord of the Rings Collection", new[] { (120, "The Fellowship of the Ring", "2001-12-18"), (121, "The Two Towers", "2002-12-18"), (122, "The Return of the King", "2003-12-17") }),
-    [726871] = ("Dune Collection", new[] { (438631, "Dune", "2021-09-15"), (693134, "Dune: Part Two", "2024-02-27"), (1170608, "Dune: Part Three", "2026-12-16") }),
+    [726871] = ("Dune Collection", new[] { (438631, "Dune", "2021-09-15"), (693134, "Dune: Part Two", "2024-02-27"), (1170608, "Dune: Part Three", DateTime.Today.AddDays(30).ToString("yyyy-MM-dd")) }),
     [10194] = ("Toy Story Collection", new[] { (862, "Toy Story", "1995-10-30"), (863, "Toy Story 2", "1999-10-30"), (10193, "Toy Story 3", "2010-06-16"), (301528, "Toy Story 4", "2019-06-19"), (1084244, "Toy Story 5", "2026-06-17") }),
     [87096] = ("Avatar Collection", new[] { (19995, "Avatar", "2009-12-15"), (76600, "Avatar: The Way of Water", "2022-12-14"), (83533, "Avatar: Fire and Ash", "2025-12-17"), (216527, "Avatar 4", "2029-12-19") }),
     [2344] = ("The Matrix Collection", new[] { (603, "The Matrix", "1999-03-30"), (604, "The Matrix Reloaded", "2003-05-15"), (605, "The Matrix Revolutions", "2003-11-05"), (624860, "The Matrix Resurrections", "2021-12-16") }),
@@ -403,7 +403,7 @@ var showList = await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/shows");
 Check(showList!.Any(s => s!["title"]!.ToString() == "Family Videos" && s["error"] != null), "show without ids is flagged");
 var det = await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/shows/1001");
 Check(det!["extras"]!.AsArray().Any(e => e!["e"]!.GetValue<int>() == 99), "extra Plex episode reported");
-var calItems = await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/calendar?from=2026-12-01&to=2026-12-31");
+var calItems = await lan.GetFromJsonAsync<JsonArray>(lanBase + $"/api/calendar?from={DateTime.Today:yyyy-MM-dd}&to={DateTime.Today.AddDays(60):yyyy-MM-dd}");
 Check(calItems!.Any(i => i!["title"]!.ToString() == "Dune: Part Three" && i["state"]!.ToString() == "upcoming"), "Dune Part Three on the calendar as upcoming");
 var cl = await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/collections");
 var toy = cl!.First(c => c!["id"]!.GetValue<int>() == 10194)!;
@@ -1116,6 +1116,29 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     Check(!lib.Data.NoListing.ContainsKey("show:" + fv.Key), "show Undo clears the mark");
     await Full32(all: true);
     Check(lib.Data.Shows.First(x => x.Key == fv.Key).MetaFetchedUtc != sf0, "after Undo it's looked up again");
+}
+
+// ---------- 2.3.3: smarter title check, Plex-id movies only warn on year, first-showing year
+{
+    bool Same(string a, string b) => Analysis.Norm(a) == Analysis.Norm(b);
+    Check(Same("The Fantastic Four: First Steps", "The Fantastic 4: First Steps"), "Four = 4");
+    Check(Same("Rocky IV", "Rocky 4") && Same("The Godfather Part II", "The Godfather: Part 2"), "Roman numerals = digits");
+    Check(Same("Amélie", "Amelie") && Same("Pokémon: Detective Pikachu", "Pokemon Detective Pikachu"), "accents folded");
+    Check(Same("The Fifth Element", "5th Element") && Same("Ocean's Twelve", "Oceans 12"), "ordinals and number words");
+    Check(Same("I, Robot", "I Robot") && !Same("I, Robot", "1 Robot"), "a lone I stays a word");
+    Check(!Same("Civil War", "Civil 2ar") && Same("Mix", "mix") && !Same("Rocky", "Rocky 2"), "numerals only as whole words; different titles stay different");
+    var plexId = new MovieRec { Key = "x1", Title = "Apocalypse Cult", Year = 2014, TmdbId = 260163, SourceTitle = "Apocalyptic", SourceYear = 2014 };
+    Check(!Analysis.Suspect(plexId), "TMDB id from Plex: a differently worded title doesn't warn");
+    var plexIdYear = new MovieRec { Key = "x2", Title = "Same", Year = 2014, TmdbId = 1, SourceTitle = "Other", SourceYear = 2019 };
+    Check(Analysis.Suspect(plexIdYear), "TMDB id from Plex: a year 5 off still warns");
+    var manualOdd = new MovieRec { Key = "x3", Title = "Apocalypse Cult", Year = 2014, TmdbId = 260163, SourceTitle = "Apocalyptic", SourceYear = 2014, ManualMatch = true };
+    Check(Analysis.Suspect(manualOdd), "your own Fix match still gets the title check");
+    var evil = JsonNode.Parse("""{"release_date":"1983-04-15","release_dates":{"results":[{"iso_3166_1":"US","release_dates":[{"type":2,"release_date":"1981-10-15T00:00:00.000Z"},{"type":3,"release_date":"1983-04-15T00:00:00.000Z"},{"type":5,"release_date":"1980-01-01T00:00:00.000Z"}]},{"iso_3166_1":"DK","release_dates":[{"type":3,"release_date":"1981-09-10T00:00:00.000Z"}]}]}}""");
+    Check(UpcomingService.FirstYear(evil) == 1981, "year = first showing anywhere (The Evil Dead: 1981, not 1983; disc dates ignored)");
+    Check(UpcomingService.FirstYear(JsonNode.Parse("""{"release_date":"2025-07-25"}""")) == 2025, "no release list: main release date");
+    // the movie list reflects it: Plex-id movies with only a wording difference aren't flagged
+    var flagged = (await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/movies"))!.Where(x => x!["suspect"]!.GetValue<bool>()).Select(x => x!["title"]!.ToString()).ToList();
+    Check(flagged.All(ti => lib.Data.Movies.First(m => m.Title == ti) is var mm && (mm.Year == null || mm.SourceYear == null || Math.Abs(mm.Year.Value - mm.SourceYear.Value) > 1)), "only year differences flag Plex-id movies: " + string.Join(", ", flagged));
 }
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();
