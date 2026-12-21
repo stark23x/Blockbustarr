@@ -45,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.3.3";
+    public const string Version = "2.3.4";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;

@@ -1140,6 +1140,27 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     var flagged = (await lan.GetFromJsonAsync<JsonArray>(lanBase + "/api/movies"))!.Where(x => x!["suspect"]!.GetValue<bool>()).Select(x => x!["title"]!.ToString()).ToList();
     Check(flagged.All(ti => lib.Data.Movies.First(m => m.Title == ti) is var mm && (mm.Year == null || mm.SourceYear == null || Math.Abs(mm.Year.Value - mm.SourceYear.Value) > 1)), "only year differences flag Plex-id movies: " + string.Join(", ", flagged));
 }
+
+// ---------- 2.3.4: size on disk per show folder (and the show total)
+{
+    var one = lib.Data.Shows.First(x => x.Folders.Count == 1 && x.SizeBytes > 0);
+    var dj = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/shows/" + one.Key))!;
+    Check(dj["folders"]![0]!["size"]!.GetValue<long>() == one.SizeBytes && dj["summary"]!["size"]!.GetValue<long>() == one.SizeBytes, "one folder: its size is the show's total");
+    var two = new ShowRec { Key = "t2", Title = "Two Drives", Folders = new() { @"S:\TV\Two Drives", @"Y:\TV\Two Drives" }, SizeBytes = 600,
+        Have = new() {
+            new HaveEp { S = 1, E = 1, Size = 100, Fl = new() { new FileRec { P = @"S:\TV\Two Drives\Season 01\e1.mkv", Sz = 100 } } },
+            new HaveEp { S = 1, E = 2, Size = 200, Fl = new() { new FileRec { P = @"s:\tv\two drives\Season 01\e2-e3.mkv", Sz = 200 } } },
+            new HaveEp { S = 1, E = 3, Size = 200, Fl = new() { new FileRec { P = @"S:\TV\Two Drives\Season 01\e2-e3.mkv", Sz = 200 } } },
+            new HaveEp { S = 2, E = 1, Size = 300, Paths = new() { @"Y:\TV\Two Drives\Season 02\e1.mkv" } } } };
+    var fs = Analysis.FolderSizes(two);
+    Check(fs.Count == 2 && fs[0] == 300 && fs[1] == 300, $"two folders: split by folder, shared file counted once ({fs[0]} / {fs[1]})");
+    two.Have.Add(new HaveEp { S = 2, E = 2, Size = 50, Paths = new() { "a", "b" } });
+    Check(Analysis.FolderSizes(two).All(x => x == null), "file list unknown: no folder sizes rather than wrong ones");
+    var similar = new ShowRec { Key = "t3", Title = "X", Folders = new() { @"S:\TV\Show", @"S:\TV\Show 2" },
+        Have = new() { new HaveEp { S = 1, E = 1, Fl = new() { new FileRec { P = @"S:\TV\Show 2\e.mkv", Sz = 10 } } } } };
+    var fs3 = Analysis.FolderSizes(similar);
+    Check(fs3[0] == null && fs3[1] == 10, "a folder doesn't count a similarly named folder's files");
+}
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();
 int MissingMovies() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();

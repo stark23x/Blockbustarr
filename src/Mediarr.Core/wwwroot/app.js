@@ -676,6 +676,7 @@
     return h('div', { class: 'folders' }, folders.map((f, i) => h('div', { class: 'folderline' },
       h('span', { class: 'ep', text: folders.length > 1 ? `Folder ${i + 1}` : 'Folder' }),
       h('code', { class: 'path', text: f.path, title: f.path !== f.plex ? 'Plex sees it as ' + f.plex : f.path }),
+      f.size ? h('span', { class: 'foldersize', title: 'Size on disk of the files Plex has in this folder', text: fmtSize(f.size) }) : null,   // 2.3.4
       h('button', { class: 'btn sm', title: 'Copy the folder path', onclick: async () => {
         try { await navigator.clipboard.writeText(f.path); toast('Folder path copied.'); }
         catch { const t = h('textarea', { text: f.path }); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); toast('Folder path copied.'); }
@@ -821,7 +822,8 @@
         h('div', { class: 'stat green' }, h('b', { text: `${s.have}/${s.aired}` }), h('span', { text: 'Aired episodes in Plex' })),
         h('div', { class: 'stat red' }, h('b', { text: s.missing }), h('span', { text: 'Missing' })),
         h('div', { class: 'stat blue' }, h('b', { text: s.upcoming }), h('span', { text: 'Upcoming' })),
-        s.next ? h('div', { class: 'stat' }, h('b', { text: fmtDate(s.next.air, false) }), h('span', { text: 'Next: ' + epCode(s.next.s, s.next.e) })) : null),
+        s.next ? h('div', { class: 'stat' }, h('b', { text: fmtDate(s.next.air, false) }), h('span', { text: 'Next: ' + epCode(s.next.s, s.next.e) })) : null,
+        s.size ? h('div', { class: 'stat' }, h('b', { text: fmtSize(s.size) }), h('span', { text: 'Size on disk' })) : null),   // 2.3.4
       matchLine(s, d, () => matchPanel.hidden = !matchPanel.hidden),
       s.source === 'TVDB' ? orderControl(s, d) : null,
       matchByControl(s, d)));

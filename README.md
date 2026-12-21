@@ -20,7 +20,7 @@ It **only reads** from Plex. The one exception is your star rating: if you click
 ## Features
 
 - **TV Shows**
-  - Every show in your Plex TV libraries, with missing episodes per season, file names, resolution and size.
+  - Every show in your Plex TV libraries, with missing episodes per season, file names, resolution and size (per season, per folder and in total).
   - Tracking modes per show: *All episodes*, *Watch and delete* (only episodes newer than the last one you had count as missing), *Recent only* and *Upcoming only*.
   - **Fix match** lets you pick a different TVDB, TVMaze, TMDB or IMDb entry and episode order, and choose whether episodes match by number or by air date.
   - **This match is right** silences a "this match may be wrong" warning when you've checked the match yourself (shows and movies).

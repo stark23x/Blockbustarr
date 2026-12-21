@@ -290,7 +290,7 @@ public static class Analysis
             };
         }).ToList();
         var extras = match.Extras.OrderBy(h => h.S).ThenBy(h => h.E).Select(h => new { s = h.S, e = h.E }).ToList();
-        return new { summary = ShowSummary(s, monitored, today, mode, manual, off), overview = s.Summary ?? s.SourceSummary, rating = s.Rating, order = order ?? "official", orderChosen = orderChosen, matchBy = s.MatchBy ?? "auto", folders = s.Folders.Select(f => new { plex = f, path = mapPath == null ? f : mapPath(f) }).ToList(), loose = (s.PlexLoose ?? new()).Select(p => new { name = FileName(p), full = mapPath == null ? p : mapPath(p) }).ToList(), unnumbered = s.Unnumbered ?? new(), seasons, extras, byDate = match.ByDate, ids = s.Ids, fetched = s.MetaFetchedUtc };
+        return new { summary = ShowSummary(s, monitored, today, mode, manual, off), overview = s.Summary ?? s.SourceSummary, rating = s.Rating, order = order ?? "official", orderChosen = orderChosen, matchBy = s.MatchBy ?? "auto", folders = s.Folders.Select((f, i) => new { plex = f, path = mapPath == null ? f : mapPath(f), size = FolderSizes(s)[i] }).ToList(), loose = (s.PlexLoose ?? new()).Select(p => new { name = FileName(p), full = mapPath == null ? p : mapPath(p) }).ToList(), unnumbered = s.Unnumbered ?? new(), seasons, extras, byDate = match.ByDate, ids = s.Ids, fetched = s.MetaFetchedUtc };
     }
 
     static int ResRank(string? r) => r switch { "8K" => 4320, "4K" => 2160, "SD" => 1, null => 0, _ => int.TryParse(r.TrimEnd('p'), out var v) ? v : 0 };
@@ -337,6 +337,28 @@ public static class Analysis
     }
 
     public static string? TmdbImg(string? file) => file is { Length: > 1 } && file[0] == '/' ? "/img/tmdb" + file : null;
+
+    /// <summary>2.3.4: size on disk of each of a show's folders (same order as Folders). One folder = the show's total.
+    /// Several folders: add up each file once (episodes sharing a file count it once); null when the file list isn't
+    /// known yet (data from before 2.3.0, until the next refresh).</summary>
+    public static List<long?> FolderSizes(ShowRec s)
+    {
+        if (s.Folders.Count == 0) return new();
+        if (s.Folders.Count == 1) return new() { s.SizeBytes > 0 ? s.SizeBytes : null };
+        var files = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ep in s.Have)
+        {
+            if (ep.Fl is { Count: > 0 }) foreach (var f in ep.Fl) files[f.P] = f.Sz;
+            else if (ep.Paths is { Count: 1 }) files[ep.Paths[0]] = ep.Size;
+            else return s.Folders.Select(_ => (long?)null).ToList();
+        }
+        return s.Folders.Select(fo =>
+        {
+            var pre = fo.TrimEnd('\\', '/');
+            var sum = files.Where(kv => kv.Key.StartsWith(pre + "\\", StringComparison.OrdinalIgnoreCase) || kv.Key.StartsWith(pre + "/", StringComparison.OrdinalIgnoreCase)).Sum(kv => kv.Value);
+            return sum > 0 ? sum : (long?)null;
+        }).ToList();
+    }
 
     /// <summary>2.3.1: Plex poster address with a version, so a new Plex poster isn't hidden by the 24-hour image cache.</summary>
     public static string PlexImg(string key, string thumb) =>

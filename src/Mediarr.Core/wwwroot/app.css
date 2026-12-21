@@ -518,3 +518,5 @@ a.btn.disabled { pointer-events: none; opacity: .5; }
 /* 2.3.2 No listing exists */
 .note.nolisting { color: var(--muted); }
 .note.warn .btn { margin-left: 6px; vertical-align: middle; }
+/* 2.3.4 folder size */
+.folderline .foldersize { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }

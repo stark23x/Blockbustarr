@@ -278,3 +278,8 @@ Same pages in the desktop window and in any browser on the network.
   anything). On arriving at the page, Today and switching view; not on the month arrows. A spacer is added when the
   page is too short to scroll that far. route() keeps prevKey for this.
 - Tests: Dune: Part Three fixture date is now 30 days ahead of the run date (was 2026-12-16 and went "today").
+
+## 2.3.4
+- Show page: size on disk on each Folder line and a "Size on disk" stat box (summary size = ShowRec.SizeBytes).
+  Analysis.FolderSizes: one folder = show total; several = sum of each file once (FileRec list, or the single path of
+  older records) under that folder's path (with a separator, so "Show" doesn't count "Show 2"); null when unknown.
