@@ -143,8 +143,13 @@
       x.hdr ? h('span', { class: 'restag hdr', text: x.hdr }) : null);
   }
 
+  // 2.3.5: Blockbustarr's own poster addresses carry this window's poster round, so "Reload posters" (Settings) makes
+  // the window ask again for every one. Starts at 235 so blanks remembered by older versions are asked for again.
+  let posterRound = Number(store.get('mediarr.posterRound')) || 235;
+  const posterUrl = src => src && src.startsWith('/img/') ? src + (src.includes('?') ? '&' : '?') + 'r=' + posterRound : src;
   // Unmonitored posters stay in full color and get a "Not monitored" pill in the top-left corner.
   function posterBox(src, title, extra) {
+    src = posterUrl(src);
     const box = h('div', { class: 'poster' });
     if (extra && extra.unmon) box.append(h('span', { class: 'tag unmon', title: 'Not monitored' }, icon('eyeoff'), 'Not monitored'));
     const ph = h('div', { class: 'ph', text: title });
@@ -1408,7 +1413,7 @@
         i.network ? h('span', { class: 'tagx', text: i.network }) : i.kind === 'movie' ? h('span', { class: 'tagx dim', text: 'Service not announced' }) : null,
         i.lang && i.lang !== 'en' ? h('span', { class: 'tagx', text: LANG_NAMES[i.lang] || i.lang.toUpperCase() }) : null,
         ...i.genres.slice(0, 3).map(g => h('span', { class: 'tagx dim', text: g }))];
-      const p = i.poster ? h('img', { class: 'sposter', src: i.poster, alt: '', loading: 'lazy' }) : h('div', { class: 'sposter ph', text: i.title.slice(0, 1) });
+      const p = i.poster ? h('img', { class: 'sposter', src: posterUrl(i.poster), alt: '', loading: 'lazy' }) : h('div', { class: 'sposter ph', text: i.title.slice(0, 1) });
       const ov = i.overview ? h('p', { class: 'sov', text: i.overview }) : null;
       return h('div', { class: 'srow' + (i.watching ? ' watching' : '') }, p,
         h('div', { class: 'sbody' },
@@ -1422,7 +1427,7 @@
       const w = d.watching;
       if (!w.length) return emptyState('eye', 'Not watching anything yet', 'Use "Watch for this" on Movies or TV to put an upcoming title on your calendar. It shows on your Missing pages once it\'s out, and becomes a normal tracked title when it appears in Plex.');
       return h('div', { class: 'slist' }, w.map(x => {
-        const p = x.poster ? h('img', { class: 'sposter', src: x.poster, alt: '', loading: 'lazy' }) : h('div', { class: 'sposter ph', text: x.title.slice(0, 1) });
+        const p = x.poster ? h('img', { class: 'sposter', src: posterUrl(x.poster), alt: '', loading: 'lazy' }) : h('div', { class: 'sposter ph', text: x.title.slice(0, 1) });
         const dates = x.kind === 'movie'
           ? [['In theaters', x.theatrical], ['Digital', x.digital]].filter(v => v[1]).map(([k, v]) => h('span', { class: 'rdate' }, h('b', { text: k }), ' ' + fmtDate(v, false)))
           : [h('span', { class: 'rdate main' }, h('b', { text: x.dateKind || 'Premiere' }), ' ' + fmtDate(x.date, false))];
@@ -1758,6 +1763,13 @@
       plexLibBox.replaceChildren(group('movie', 'Movie libraries') || '', group('show', 'TV libraries') || '',
         h('div', { class: 'row' }, h('button', { class: 'btn primary', text: 'Save', onclick: () => save({ excludedLibraries: boxes.filter(([, cb]) => !cb.checked).map(([id]) => id) }, plexLibMsg) }), plexLibMsg));
     }).catch(x => plexLibBox.replaceChildren(h('div', { class: 'msg err', text: x.message })));
+
+    // 2.3.5: Posters — ask again for every poster (blank ones get another try; saved ones come straight from this PC)
+    c.append(panel('Posters', h('div', { class: 'body' },
+      h('div', { class: 'help', text: 'Posters come from your Plex server (and from TMDB for things not in Plex). If some are blank, this asks for every poster again. Posters already saved on this PC load straight away; blank ones get another try from Plex.' }),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => {
+        posterRound += 1; store.set('mediarr.posterRound', String(posterRound)); toast('Posters will load again as you browse.');
+      } }, icon('refresh'), 'Reload posters')))));
 
     // 2.3.0: Backups
     const bkBox = h('div', { class: 'body bkbox' }, h('div', { class: 'dim', text: 'Loading…' }));

@@ -197,12 +197,25 @@ public sealed class PlexClient
     public static long? AddedAt(JsonNode n) => n["addedAt"] is JsonValue v && v.TryGetValue<long>(out var a) ? a : null;
 
     /// <summary>Poster bytes, resized by Plex.</summary>
+    /// <summary>A poster from Plex: first Plex's image resizer (small copy); if that fails or is slow (Plex busy,
+    /// scanning, NAS slow), 2.3.5 asks for Plex's stored artwork itself, which doesn't need the resizer (saved at its
+    /// original size).</summary>
     public async Task<byte[]?> PosterAsync(string thumb, int width, CancellationToken ct)
     {
-        var url = $"/photo/:/transcode?width={width}&height={width * 3 / 2}&minSize=1&upscale=1&url={Uri.EscapeDataString(thumb)}";
-        using var r = await _http.SendAsync(Req(url, "image/jpeg"), ct);
-        if (!r.IsSuccessStatusCode) return null;
-        return await r.Content.ReadAsByteArrayAsync(ct);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(20));
+            var url = $"/photo/:/transcode?width={width}&height={width * 3 / 2}&minSize=1&upscale=1&url={Uri.EscapeDataString(thumb)}";
+            using var r = await _http.SendAsync(Req(url, "image/jpeg"), cts.Token);
+            if (r.IsSuccessStatusCode) { var b = await r.Content.ReadAsByteArrayAsync(cts.Token); if (b.Length > 0) return b; }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        catch (HttpRequestException) { }
+        if (!thumb.StartsWith('/')) return null;   // only Plex's own artwork paths
+        using var r2 = await _http.SendAsync(Req(thumb, "image/*"), ct);
+        if (!r2.IsSuccessStatusCode) return null;
+        var o = await r2.Content.ReadAsByteArrayAsync(ct);
+        return o.Length > 0 ? o : null;
     }
 }
 

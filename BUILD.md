@@ -283,3 +283,12 @@ Same pages in the desktop window and in any browser on the network.
 - Show page: size on disk on each Folder line and a "Size on disk" stat box (summary size = ShowRec.SizeBytes).
   Analysis.FolderSizes: one folder = show total; several = sum of each file once (FileRec list, or the single path of
   older records) under that folder's path (with a separator, so "Show" doesn't count "Show 2"); null when unknown.
+
+## 2.3.5
+- Posters: PlexClient.PosterAsync tries /photo/:/transcode for 20 s, then Plex's stored artwork (the thumb path itself,
+  original size). CachedImage: Cache-Control only on success (max-age 1 day); a failure returns the last saved copy for
+  that item (p{key}_*.jpg, newest, even after its art changed, "no-cache") or 404 with "no-store". Overall wait 60 s.
+  Content type sniffed (jpeg/png/webp).
+- Window: poster addresses carry &r=<round> (localStorage mediarr.posterRound, starts at 235 so 404s remembered by
+  older versions are skipped). Settings › Posters › Reload posters bumps it.
+- Tests: fake Plex serves stored artwork and can make the resizer down/slow (poster235 switches).

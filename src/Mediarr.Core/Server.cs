@@ -45,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.3.4";
+    public const string Version = "2.3.5";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;
@@ -726,7 +726,7 @@ public sealed class MediarrServer : IAsyncDisposable
             if (thumb == null) return Results.NotFound();
             var file = Path.Combine(_posterDir, $"p{key}_{Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(thumb)))[..12]}.jpg");
             return await CachedImage(c, file, async ct =>
-                await new PlexClient(_http, _settings.Current.PlexUrl, _settings.PlexToken).PosterAsync(thumb, 342, ct));
+                await new PlexClient(_http, _settings.Current.PlexUrl, _settings.PlexToken).PosterAsync(thumb, 342, ct), $"p{key}_*.jpg");
         });
         app.MapGet("/img/tmdb/{file}", async (string file, HttpContext c) =>
         {
@@ -1171,22 +1171,39 @@ public sealed class MediarrServer : IAsyncDisposable
         catch { return null; }
     }
 
-    async Task<IResult> CachedImage(HttpContext c, string file, Func<CancellationToken, Task<byte[]?>> fetch)
+    // 2.3.5: a failed poster is never remembered by the window (no-store), so it's asked for again next time; when a
+    // fetch fails, the last poster saved for that item is shown (even past 14 days, even from before its art changed).
+    async Task<IResult> CachedImage(HttpContext c, string file, Func<CancellationToken, Task<byte[]?>> fetch, string? olderCopies = null)
     {
-        c.Response.Headers.CacheControl = "private, max-age=86400";
         if (File.Exists(file) && File.GetLastWriteTimeUtc(file) > DateTime.UtcNow.AddDays(-14))
-            return Results.File(file, "image/jpeg");
-        await _imgGate.WaitAsync(c.RequestAborted);
+            return Good(Results.File(file, ImageType(file)));
+        IResult Good(IResult r) { c.Response.Headers.CacheControl = "private, max-age=86400"; return r; }
+        IResult Fallback()
+        {
+            var old = File.Exists(file) ? file : olderCopies == null ? null
+                : Directory.EnumerateFiles(_posterDir, olderCopies).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            if (old != null) { c.Response.Headers.CacheControl = "no-cache"; return Results.File(old, ImageType(old)); }
+            c.Response.Headers.CacheControl = "no-store";
+            return Results.NotFound();
+        }
+        try { await _imgGate.WaitAsync(c.RequestAborted); } catch { return Fallback(); }
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted); cts.CancelAfter(TimeSpan.FromSeconds(20));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted); cts.CancelAfter(TimeSpan.FromSeconds(60));
             var bytes = await fetch(cts.Token);
-            if (bytes == null || bytes.Length == 0) return File.Exists(file) ? Results.File(file, "image/jpeg") : Results.NotFound();
+            if (bytes == null || bytes.Length == 0) return Fallback();
             await File.WriteAllBytesAsync(file, bytes);
-            return Results.Bytes(bytes, "image/jpeg");
+            return Good(Results.Bytes(bytes, ImageType(bytes)));
         }
-        catch { return File.Exists(file) ? Results.File(file, "image/jpeg") : Results.NotFound(); }
+        catch { return Fallback(); }
         finally { _imgGate.Release(); }
+    }
+
+    static string ImageType(byte[] b) => b.Length > 3 && b[0] == 0x89 && b[1] == 0x50 ? "image/png" : b.Length > 11 && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' ? "image/webp" : "image/jpeg";
+    static string ImageType(string file)
+    {
+        try { using var f = File.OpenRead(file); var b = new byte[12]; var n = f.Read(b, 0, 12); return ImageType(b[..n]); }
+        catch { return "image/jpeg"; }
     }
 
     static byte[] Resource(string name)

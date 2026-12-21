@@ -29,6 +29,7 @@ var ecw = shows.First(x => x["id"]!.GetValue<int>() == 25029); shows.Remove(ecw)
 // with air dates 3 days later than TVMaze's (syndication).
 var hc = shows.First(x => x["id"]!.GetValue<int>() == 25028); shows.Remove(hc); shows.Insert(shows.Count - 1, hc);
 var plexShows = new JsonArray(); var plexEps = new JsonArray(); var thumbMap = new Dictionary<string, string>();
+var poster235 = new Dictionary<string, string>();   // 2.3.5 test switches: "transcode" / "original" → "down" or "slow"
 int expectedMissing = 0; int hcHave = 0; var expectedSize = new Dictionary<string, long>();
 for (int i = 0; i < shows.Count; i++)
 {
@@ -187,8 +188,13 @@ var plex = Fake(32499, a =>
         var leaves = new JsonArray(plexEps.Where(e => e!["grandparentRatingKey"]!.ToString() == rk).Select(e => e!.DeepClone()).ToArray());
         return Results.Text(MC(new JsonObject { ["totalSize"] = leaves.Count, ["Metadata"] = leaves }).ToJsonString(), "application/json");
     });
-    a.MapGet("/photo/:/transcode", (string url) =>
+    a.MapGet("/library/metadata/{rk}/thumb/{v}", (string rk, string v) =>   // Plex's stored artwork (2.3.5 fallback)
+        poster235.GetValueOrDefault("original") == "down" ? Results.StatusCode(500)
+        : Results.Bytes(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 }, "image/png"));
+    a.MapGet("/photo/:/transcode", async (string url) =>
     {
+        if (poster235.GetValueOrDefault("transcode") == "down") return Results.StatusCode(503);
+        if (poster235.GetValueOrDefault("transcode") == "slow") await Task.Delay(25000);
         var rk = url.Split('/')[3];
         return thumbMap.TryGetValue(rk, out var tm) && File.Exists(Path.Combine(fx, "img", tm + ".jpg"))
             ? Results.File(Path.Combine(fx, "img", tm + ".jpg"), "image/jpeg") : Results.NotFound();
@@ -1160,6 +1166,41 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
         Have = new() { new HaveEp { S = 1, E = 1, Fl = new() { new FileRec { P = @"S:\TV\Show 2\e.mkv", Sz = 10 } } } } };
     var fs3 = Analysis.FolderSizes(similar);
     Check(fs3[0] == null && fs3[1] == 10, "a folder doesn't count a similarly named folder's files");
+}
+
+// ---------- 2.3.5: posters keep coming from Plex when its resizer fails; failures aren't remembered
+{
+    var pdir = Path.Combine(root, "local", "posters");
+    var key235 = "1001";
+    foreach (var f in Directory.EnumerateFiles(pdir, $"p{key235}_*.jpg")) File.Delete(f);
+    poster235["transcode"] = "down";
+    var r1 = await lan.GetAsync(lanBase + "/img/plex/" + key235 + "?v=1&r=235");
+    var b1 = await r1.Content.ReadAsByteArrayAsync();
+    Check(r1.IsSuccessStatusCode && r1.Content.Headers.ContentType?.MediaType == "image/png" && b1.Length == 12, $"resizer down: Plex's stored artwork is used ({(int)r1.StatusCode})");
+    Check(r1.Headers.CacheControl?.MaxAge == TimeSpan.FromDays(1), "a good poster may be remembered for a day");
+    Check(Directory.EnumerateFiles(pdir, $"p{key235}_*.jpg").Count() == 1, "and it's saved on this PC");
+    // both down: the saved copy is still served even after Plex's art changes (new file name)
+    poster235["original"] = "down";
+    var sh = lib.Data.Shows.First(x => x.Key == key235); var oldThumb = sh.Thumb;
+    var c1 = LibraryStore.Clone(lib.Data).Shows.First(x => x.Key == key235); c1.Thumb = "/library/metadata/1001/thumb/999"; lib.UpdateShow(c1);
+    var r2 = await lan.GetAsync(lanBase + "/img/plex/" + key235);
+    Check(r2.IsSuccessStatusCode && (await r2.Content.ReadAsByteArrayAsync()).Length == 12 && r2.Headers.CacheControl?.NoCache == true, "Plex unreachable: last saved poster shown, not remembered");
+    // nothing saved and Plex fails: not found, and the window must not remember it
+    foreach (var f in Directory.EnumerateFiles(pdir, $"p{key235}_*.jpg")) File.Delete(f);
+    var r3 = await lan.GetAsync(lanBase + "/img/plex/" + key235);
+    Check(r3.StatusCode == HttpStatusCode.NotFound && r3.Headers.CacheControl?.NoStore == true, "a failed poster is never remembered by the window");
+    // Plex back: it loads straight away
+    poster235.Clear();
+    var r4 = await lan.GetAsync(lanBase + "/img/plex/" + key235);
+    Check(r4.IsSuccessStatusCode, "Plex back: the poster loads on the next ask");
+    // a slow resizer falls back to the stored artwork instead of timing out
+    foreach (var f in Directory.EnumerateFiles(pdir, $"p{key235}_*.jpg")) File.Delete(f);
+    poster235["transcode"] = "slow";
+    var sw235 = System.Diagnostics.Stopwatch.StartNew();
+    var r5 = await lan.GetAsync(lanBase + "/img/plex/" + key235);
+    Check(r5.IsSuccessStatusCode && sw235.Elapsed < TimeSpan.FromSeconds(24) && r5.Content.Headers.ContentType?.MediaType == "image/png", $"slow resizer: stored artwork after 20 s ({sw235.Elapsed.TotalSeconds:0} s)");
+    poster235.Clear();
+    var c2 = LibraryStore.Clone(lib.Data).Shows.First(x => x.Key == key235); c2.Thumb = oldThumb; lib.UpdateShow(c2);
 }
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();
