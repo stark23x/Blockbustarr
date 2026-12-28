@@ -417,7 +417,7 @@ Check(toy["missing"]!.GetValue<int>() == 2, "Toy Story missing 2");
 var img = await lan.GetAsync(lanBase + "/img/plex/1000");
 if (Directory.Exists(Path.Combine(fx, "img")))   // poster images aren't in the public repo
     Check(img.IsSuccessStatusCode && img.Content.Headers.ContentType!.MediaType == "image/jpeg", "poster served from Plex");
-else Check(img.StatusCode == HttpStatusCode.NotFound, "no fixture posters: artwork answers not found");
+else Check(img.IsSuccessStatusCode && img.Content.Headers.ContentType!.MediaType == "image/png", "no fixture posters: Plex's stored artwork is used (2.3.5 fallback)");
 
 static async Task<JsonArray> showListPre(HttpClient c) => (await c.GetFromJsonAsync<JsonArray>("https://localhost:47823/api/shows"))!;
 
@@ -1201,6 +1201,63 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     Check(r5.IsSuccessStatusCode && sw235.Elapsed < TimeSpan.FromSeconds(24) && r5.Content.Headers.ContentType?.MediaType == "image/png", $"slow resizer: stored artwork after 20 s ({sw235.Elapsed.TotalSeconds:0} s)");
     poster235.Clear();
     var c2 = LibraryStore.Clone(lib.Data).Shows.First(x => x.Key == key235); c2.Thumb = oldThumb; lib.UpdateShow(c2);
+}
+
+// ---------- 2.4.0: specials (season 0) and movie file paths
+{
+    async Task Idle40() { await Task.Delay(300); for (int i = 0; i < 300 && (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status"))!["refresh"]!["running"]!.GetValue<bool>(); i++) await Task.Delay(100); }
+    // matching: specials only match specials (a special that aired the same day as an episode can't take it)
+    var sh = new ShowRec { Key = "sp1", Title = "Sp", Episodes = new() {
+            new SrcEp { S = 1, E = 1, Air = "2020-01-01" }, new SrcEp { S = 1, E = 2, Air = "2020-01-08" },
+            new SrcEp { S = 0, E = 1, Air = "2020-01-08" }, new SrcEp { S = 0, E = 2, Air = "2020-06-01" }, new SrcEp { S = 0, E = 3, Air = "2019-01-01" } },
+        Have = new() {
+            new HaveEp { S = 1, E = 1, Air = "2020-01-01" }, new HaveEp { S = 1, E = 2, Air = "2020-01-08" },
+            new HaveEp { S = 0, E = 7, Air = "2020-06-01" } } };   // Plex numbers the June special differently
+    var mt = Analysis.MatchEps(sh);
+    Check(mt.Have.Contains((1, 2)) && mt.Map[(1, 2)].S == 1, "a special airing the same day doesn't take the regular episode");
+    Check(mt.Have.Contains((0, 2)) && !mt.Have.Contains((0, 1)) && !mt.Have.Contains((0, 7)), "a special Plex numbers differently is matched by air date");
+    // counts: specials off by default don't change have/aired/missing; turned on, missing ones count
+    var off0 = new HashSet<int> { 0 };
+    var sum0 = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(Analysis.ShowSummary(sh, true, "2026-01-01", off: off0)))!;
+    Check(sum0["have"]!.GetValue<int>() == 2 && sum0["aired"]!.GetValue<int>() == 2 && sum0["missing"]!.GetValue<int>() == 0 && sum0["seasonsOff"]!.GetValue<int>() == 0 && !sum0["specialsOn"]!.GetValue<bool>(),
+        "specials off: show counts as before (2/2, nothing missing, no seasons 'off')");
+    var sum1 = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(Analysis.ShowSummary(sh, true, "2026-01-01", off: new HashSet<int>())))!;
+    Check(sum1["have"]!.GetValue<int>() == 3 && sum1["missing"]!.GetValue<int>() == 2 && sum1["specialsOn"]!.GetValue<bool>(), "specials on: owned special counts, 2 missing specials count");
+    var det40 = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(Analysis.ShowDetail(sh, true, "2026-01-01", off: off0)))!;
+    var seas = det40["seasons"]!.AsArray();
+    Check(seas.Last()!["season"]!.GetValue<int>() == 0 && !seas.Last()!["monitored"]!.GetValue<bool>(), "Specials listed last, not monitored by default");
+    Check(seas.Last()!["episodes"]!.AsArray().Count(x => x!["state"]!.ToString() == "have") == 1 && seas.Last()!["episodes"]!.AsArray().All(x => x!["state"]!.ToString() is "have" or "skipped"), "owned special shown as owned, missing ones skipped");
+    // the switch: Off() has 0 unless turned on; the seasons call with [0] flips it; "only seasons I have" leaves it
+    var k40 = lib.Data.Shows.First(x => x.Episodes.Count > 0 && !x.NotInPlex).Key;
+    Check(Analysis.Off(lib.Data, k40)!.Contains(0), "specials off by default for every show");
+    await lan.SendAsync(Post(lanBase + $"/api/shows/{k40}/seasons", new { seasons = new[] { 0 }, monitored = true }));
+    Check(lib.Data.SpecialsOn.Contains(k40) && !Analysis.Off(lib.Data, k40)!.Contains(0) && !(lib.Data.UnmonitoredSeasons.TryGetValue(k40, out var us0) && us0.Contains(0)), "turning specials on");
+    await lan.SendAsync(Post(lanBase + $"/api/shows/{k40}/seasons", new { onlyWithFiles = true }));
+    Check(lib.Data.SpecialsOn.Contains(k40), "'Only seasons I have' leaves specials as they are");
+    await lan.SendAsync(Post(lanBase + $"/api/shows/{k40}/seasons", new { seasons = new[] { 0 }, monitored = false }));
+    await lan.SendAsync(Post(lanBase + $"/api/shows/{k40}/seasons", new { seasons = lib.Data.Shows.First(x => x.Key == k40).Episodes.Select(e => e.S).Distinct().ToArray(), monitored = true }));
+    Check(!lib.Data.SpecialsOn.Contains(k40) && Analysis.Off(lib.Data, k40)!.SetEquals(new[] { 0 }), "turned off again; other seasons back on");
+    // reading Plex: a season 0 file is now an owned episode, in Advanced search and the show's files
+    var before40 = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/shows/" + k40))!["summary"]!;
+    int miss40 = before40["missing"]!.GetValue<int>(), have40 = before40["have"]!.GetValue<int>();
+    plexEps.Add(new JsonObject { ["grandparentRatingKey"] = k40, ["parentIndex"] = 0, ["index"] = 1, ["originallyAvailableAt"] = "2015-05-05",
+        ["Media"] = new JsonArray(new JsonObject { ["videoResolution"] = "1080", ["Part"] = new JsonArray(new JsonObject { ["size"] = 5000L, ["file"] = @"S:\TV\Special\Season 00\special.mkv" }) }) });
+    await Idle40(); await lan.SendAsync(Post(lanBase + "/api/refresh", new { })); await Idle40();
+    var srec = lib.Data.Shows.First(x => x.Key == k40);
+    Check(srec.Have.Any(h => h.S == 0 && h.E == 1), "Plex's season 0 file is read");
+    var fsrch = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/files?q=special.mkv"))!;
+    Check(fsrch["total"]!.GetValue<int>() == 1, "and it shows in Advanced search");
+    var sdet = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/shows/" + k40))!;
+    Check(sdet["summary"]!["missing"]!.GetValue<int>() == miss40 && sdet["summary"]!["have"]!.GetValue<int>() == have40, "an owned special doesn't change the show's counts while specials are off");
+    plexEps.Remove(plexEps.First(e => e!["grandparentRatingKey"]!.ToString() == k40 && e["parentIndex"]!.GetValue<int>() == 0));
+    await Idle40(); await lan.SendAsync(Post(lanBase + "/api/refresh", new { })); await Idle40();
+
+    // movie file paths: each file's path (mapped), Plex's path and size
+    var mk = lib.Data.Movies.First(x => x.Fl is { Count: > 0 });
+    var mj = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/movies/" + mk.Key))!;
+    var fl = mj["fileList"]!.AsArray();
+    Check(fl.Count == mk.Fl!.Select(f => f.P).Distinct(StringComparer.OrdinalIgnoreCase).Count() && fl[0]!["plex"]!.ToString() == mk.Fl[0].P && fl[0]!["size"]!.GetValue<long>() == mk.Fl[0].Sz,
+        $"movie page gets each file's path and size ({fl[0]!["path"]})");
 }
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();

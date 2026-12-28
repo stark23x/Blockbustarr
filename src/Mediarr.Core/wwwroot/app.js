@@ -691,6 +691,22 @@
       } }, icon('folder'), 'Open folder') : null)));
   }
 
+  // 2.4.0: each movie file's path, size, Copy and (in this PC's window) Open folder, like a show's Folder line
+  function movieFileLines(files) {
+    if (!files.length) return null;
+    return h('div', { class: 'folders' }, files.map((f, i) => h('div', { class: 'folderline' },
+      h('span', { class: 'ep', text: files.length > 1 ? `Path ${i + 1}` : 'Path' }),
+      h('code', { class: 'path', text: f.path, title: f.path !== f.plex ? 'Plex sees it as ' + f.plex : f.path }),
+      f.size ? h('span', { class: 'foldersize', text: fmtSize(f.size) }) : null,
+      h('button', { class: 'btn sm', title: 'Copy the file path', onclick: async () => {
+        try { await navigator.clipboard.writeText(f.path); toast('File path copied.'); }
+        catch { const t = h('textarea', { text: f.path }); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); toast('File path copied.'); }
+      } }, icon('copy'), 'Copy'),
+      session.local ? h('button', { class: 'btn sm', title: 'Open the folder in File Explorer with this file selected', onclick: async () => {
+        try { await api('/api/files/open', { path: f.plex }); } catch (x) { toast(x.message); }
+      } }, icon('folder'), 'Open folder') : null)));
+  }
+
   function matchByControl(s, d) {
     const names = { auto: 'Automatic', numbers: 'Episode numbers only', dates: 'Air dates' };
     const help = {
@@ -847,22 +863,24 @@
       '. This usually means Plex numbers this show differently (for example DVD or absolute order).'));
     if (!d.seasons.length && !s.error && !s.noListing) c.append(emptyState('tv', 'No episodes yet', 'The episode list is empty. Refresh to check again.'));
     const seasons = [...d.seasons].reverse();
-    const offCount = d.seasons.filter(x => !x.monitored).length;
-    if (d.seasons.length > 1) c.append(h('div', { class: 'toolbar season-tools' },
-      h('span', { class: 'dim', text: offCount ? `${offCount} of ${d.seasons.length} seasons not monitored` : 'All seasons monitored' }),
+    const regular = d.seasons.filter(x => x.season !== 0);   // 2.4.0: specials have their own switch
+    const offCount = regular.filter(x => !x.monitored).length;
+    if (regular.length > 1) c.append(h('div', { class: 'toolbar season-tools' },
+      h('span', { class: 'dim', text: offCount ? `${offCount} of ${regular.length} seasons not monitored` : 'All seasons monitored' }),
       h('button', { class: 'btn sm', title: 'Stop tracking seasons that have no files in Plex', onclick: () => seasonsCall({ onlyWithFiles: true }) }, 'Only seasons I have'),
-      offCount ? h('button', { class: 'btn sm', onclick: () => seasonsCall({ seasons: d.seasons.map(x => x.season), monitored: true }) }, 'Monitor all seasons') : null));
+      offCount ? h('button', { class: 'btn sm', onclick: () => seasonsCall({ seasons: regular.map(x => x.season), monitored: true }) }, 'Monitor all seasons') : null));
     async function seasonsCall(body) {
       try { await api(`/api/shows/${s.key}/seasons`, body); poll(); route(); } catch (x) { toast(x.message); }
     }
     seasons.forEach((se, i) => {
-      const sw = h('input', { type: 'checkbox', checked: se.monitored, 'aria-label': `Monitor season ${se.season}` });
+      const isSp = se.season === 0, seName = isSp ? 'Specials' : `Season ${se.season}`;
+      const sw = h('input', { type: 'checkbox', checked: se.monitored, 'aria-label': `Monitor ${seName.toLowerCase()}` });
       sw.addEventListener('change', () => seasonsCall({ seasons: [se.season], monitored: sw.checked }));
-      const tog = h('label', { class: 'toggle sm', title: 'Monitor this season', onclick: e => e.stopPropagation() }, sw, h('span', { class: 'sw' }));
-      const det = h('details', { class: 'season' + (se.monitored ? '' : ' off'), open: se.monitored && (se.missing > 0 || i === 0) },
-        h('summary', {}, icon('right', 'chev'), `Season ${se.season}`, h('span', { class: 'ep', text: `${se.have}/${se.total}` }),
+      const tog = h('label', { class: 'toggle sm', title: isSp ? 'Monitor specials: missing ones count as missing and appear on the calendar' : 'Monitor this season', onclick: e => e.stopPropagation() }, sw, h('span', { class: 'sw' }));
+      const det = h('details', { class: 'season' + (se.monitored ? '' : ' off') + (isSp ? ' specials' : ''), open: se.monitored && (se.missing > 0 || i === 0) && !(isSp && i === 0) },
+        h('summary', {}, icon('right', 'chev'), seName, h('span', { class: 'ep', text: `${se.have}/${se.total}` }),
           se.size ? h('span', { class: 'ep seasize' }, fmtSize(se.size), se.resolutions && se.resolutions.length ? h('span', { class: 'resmix', text: ' · ' + se.resolutions.join(', ') }) : null) : null, h('span', { class: 'sp' }),
-          !se.monitored ? pill('tba', 'Not monitored') : se.missing ? pill('missing', `${se.missing} missing`) : se.have === se.total ? pill('have', 'Complete') : null, tog),
+          !se.monitored ? pill('tba', isSp ? 'Not monitored (off by default)' : 'Not monitored') : se.missing ? pill('missing', `${se.missing} missing`) : se.have === se.total ? pill('have', 'Complete') : null, tog),
         h('table', {}, h('tbody', {}, se.episodes.map(e => h('tr', {},
           h('td', { class: 'ep' }, epCode(e.s, e.e), e.plex ? h('div', { class: 'plexnum', text: 'Plex ' + e.plex }) : null),
           h('td', { class: 'eptitle' }, e.title || '',
@@ -1107,6 +1125,7 @@
           : h('div', { class: 'dim', text: m.tmdbId ? 'Not part of a collection on TMDB.' : '' }),
       (m.res || m.hdr || m.codec) ? h('div', { class: 'fileline' }, h('span', { class: 'ep', text: 'File' }), fileTags(m),
         h('span', { class: 'fdetail', text: [m.codec, m.size ? fmtSize(m.size) : null, m.files > 1 ? m.files + ' files' : m.files === 1 ? '1 file' : null].filter(Boolean).join(' · ') })) : null,
+      movieFileLines(m.fileList || []),
       h('div', { class: 'links' }, extLinks({ imdb: m.imdb, tmdb: m.tmdbId, tmdbKind: 'movie' })),
       h('div', { class: 'matchline' },
         h('span', { class: 'ep' }, 'Matched to ', h('b', { text: where }), m.manual ? ' · your choice' : '', m.fetched ? ` · checked ${rel(m.fetched)}` : '',

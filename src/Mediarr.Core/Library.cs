@@ -53,6 +53,7 @@ public sealed class LibraryStore
             foreach (var sh in next.Shows) { sh.MatchBy = next.ShowMatchBy.GetValueOrDefault(sh.Key); sh.Covered = CoveredLabels(next, sh.Key); sh.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("show:" + sh.Key); }
             foreach (var mv in next.Movies) mv.ConfirmedSig = next.ConfirmedMatches.GetValueOrDefault("movie:" + mv.Key);
             next.UnmonitoredSeasons = _data.UnmonitoredSeasons.ToDictionary(k => k.Key, v => new HashSet<int>(v.Value));
+            next.SpecialsOn = new(_data.SpecialsOn);
             next.IgnoredMovies = _data.IgnoredMovies.ToDictionary(k => k.Key, v => new HashSet<int>(v.Value));
             next.Watching = _data.Watching.ToList();
             next.UpcomingHidden = new(_data.UpcomingHidden);
@@ -94,7 +95,9 @@ public sealed class LibraryStore
     public void SetSeasonsMonitored(string key, IEnumerable<int> seasons, bool on) => Mutate(d =>
     {
         if (!d.UnmonitoredSeasons.TryGetValue(key, out var set)) d.UnmonitoredSeasons[key] = set = new();
-        foreach (var n in seasons) if (on) set.Remove(n); else set.Add(n);
+        foreach (var n in seasons)
+            if (n == 0) { if (on) d.SpecialsOn.Add(key); else d.SpecialsOn.Remove(key); }   // 2.4.0: specials are off unless turned on
+            else if (on) set.Remove(n); else set.Add(n);
         if (set.Count == 0) d.UnmonitoredSeasons.Remove(key);
     });
 
@@ -141,6 +144,7 @@ public sealed class LibraryStore
         static void Move<T>(Dictionary<string, T> m, string a, string b) { if (m.Remove(a, out var v)) m[b] = v; }
         if (d.UnmonitoredShows.Remove(from)) d.UnmonitoredShows.Add(to);
         Move(d.ShowModes, from, to); Move(d.ShowMatches, from, to); Move(d.UnmonitoredSeasons, from, to);
+        if (d.SpecialsOn.Remove(from)) d.SpecialsOn.Add(to);
         Move(d.ShowMatchBy, from, to); Move(d.ShowOrders, from, to); Move(d.CoveredEps, from, to);
         Move(d.ConfirmedMatches, "show:" + from, "show:" + to);
         Move(d.NoListing, "show:" + from, "show:" + to);
@@ -152,7 +156,7 @@ public sealed class LibraryStore
     public void RemoveShow(string key) => Mutate(d =>
     {
         d.Shows.RemoveAll(x => x.Key == key);
-        d.UnmonitoredShows.Remove(key); d.ShowModes.Remove(key); d.ShowMatches.Remove(key); d.UnmonitoredSeasons.Remove(key);
+        d.UnmonitoredShows.Remove(key); d.ShowModes.Remove(key); d.ShowMatches.Remove(key); d.UnmonitoredSeasons.Remove(key); d.SpecialsOn.Remove(key);
         d.ShowMatchBy.Remove(key); d.ShowOrders.Remove(key); d.CoveredEps.Remove(key); d.ConfirmedMatches.Remove("show:" + key);
         d.NoListing.Remove("show:" + key);
     });
@@ -475,7 +479,7 @@ public sealed class Refresher
     }
 
     static List<HaveEp> HaveFrom(IEnumerable<JsonNode> eps) =>
-        eps.Where(e => J.Int(e, "parentIndex") is > 0 && J.Int(e, "index") != null)
+        eps.Where(e => J.Int(e, "parentIndex") is >= 0 && J.Int(e, "index") != null)   // 2.4.0: season 0 = specials
            .Select(e =>
            {
                var parts = PlexClient.Parts(e).DistinctBy(p => p.Key).ToList();

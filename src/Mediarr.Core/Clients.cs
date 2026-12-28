@@ -347,7 +347,7 @@ public sealed class TmdbClient
         var eps = new List<SrcEp>();
         foreach (var s in J.Arr(n, "seasons"))
         {
-            if (J.Int(s, "season_number") is not int sn || sn <= 0) continue;
+            if (J.Int(s, "season_number") is not int sn || sn < 0) continue;   // 2.4.0: season 0 = specials
             var sj = await Get($"/tv/{Uri.EscapeDataString(id)}/season/{sn}", ct);
             eps.AddRange(J.Arr(sj, "episodes").Where(e => J.Int(e, "episode_number") != null).Select(e => new SrcEp
             {
@@ -508,7 +508,7 @@ public sealed class TvdbClient
             {
                 var s = J.Int(e, "seasonNumber"); var num = J.Int(e, "number");
                 if (order == "absolute") { s = 1; num = J.Int(e, "absoluteNumber") is int a && a > 0 ? a : num; }
-                if (s is not > 0 || num is not > 0) continue;
+                if (s is not >= 0 || num is not > 0) continue;   // 2.4.0: season 0 = specials
                 eps.Add(new SrcEp { S = s.Value, E = num.Value, Title = J.Str(e, "name"), Air = J.Date(J.Str(e, "aired")) });
             }
             if (list.Count == 0 || J.Str(n?["links"], "next") == null) break;

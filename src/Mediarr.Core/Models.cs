@@ -150,6 +150,7 @@ public sealed class LibraryData
     public Dictionary<string, MatchRef> ShowMatches { get; set; } = new();  // manual matches
     public Dictionary<string, int> MovieMatches { get; set; } = new();      // manual TMDB matches for movies
     public Dictionary<string, HashSet<int>> UnmonitoredSeasons { get; set; } = new();  // show key → seasons not tracked
+    public HashSet<string> SpecialsOn { get; set; } = new();   // 2.4.0: shows whose specials (season 0) are monitored; off by default
     public Dictionary<int, HashSet<int>> IgnoredMovies { get; set; } = new();  // collection id → TMDB ids of movies the user doesn't want
     public Dictionary<string, string> ShowMatchBy { get; set; } = new();
     public Dictionary<string, Dictionary<string, CoverRef>> CoveredEps { get; set; } = new();   // show key → "S:E" → the other show's episode that has it     // show key → "numbers" | "dates" (absent = automatic)

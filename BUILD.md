@@ -292,3 +292,17 @@ Same pages in the desktop window and in any browser on the network.
 - Window: poster addresses carry &r=<round> (localStorage mediarr.posterRound, starts at 235 so 404s remembered by
   older versions are skipped). Settings › Posters › Reload posters bumps it.
 - Tests: fake Plex serves stored artwork and can make the resizer down/slow (poster235 switches).
+
+## 2.4.0
+- Specials (season 0): read from Plex (parentIndex >= 0), TMDB (season 0) and TVDB (seasonNumber 0). TVMaze has no
+  numbered specials (they sit inside regular seasons), so nothing changes there. Analysis.MatchEps now runs the same
+  matcher twice (MatchCore): regular seasons against regular seasons, specials against specials, so a special can't
+  take a regular episode that aired the same week; a special Plex numbers differently matches by air date.
+- Specials are unmonitored by default: Analysis.Off adds season 0 unless LibraryData.SpecialsOn has the show. The
+  seasons endpoint with [0] flips SpecialsOn; "Only seasons I have" leaves specials alone. While off, specials don't
+  count in have/aired/missing (57/57 stays 57/57) and aren't on the calendar. seasonsOff ignores season 0;
+  specialsOn is in the show summary. Show page: "Specials" last, own switch, not in the season counts/Monitor all.
+  Owned special files are in Advanced search and folder sizes (the show total already counted them).
+- Movie page: a Path line per file (MovieRec.Fl): mapped path (Plex's on hover), size, Copy, Open folder (local only,
+  via /api/files/open with Plex's path). Movie JSON: fileList [{plex, path, size}].
+- Tests: the poster test without fixture images now expects Plex's stored artwork (2.3.5 fallback), not 404.

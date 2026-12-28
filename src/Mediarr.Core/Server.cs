@@ -45,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.3.5";
+    public const string Version = "2.4.0";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;
@@ -318,7 +318,7 @@ public sealed class MediarrServer : IAsyncDisposable
             var show = _store.Data.Shows.FirstOrDefault(s => s.Key == key);
             if (show == null) return Results.NotFound();
             var b = await Body(c);
-            var all = show.Episodes.Select(e => e.S).Distinct().ToList();
+            var all = show.Episodes.Select(e => e.S).Where(n => n != 0).Distinct().ToList();   // 2.4.0: "only seasons with files" leaves specials as they are
             if (b?["onlyWithFiles"] is JsonValue ov && ov.TryGetValue<bool>(out var only) && only)
             {
                 var have = Analysis.MatchEps(show).Have.Select(h => h.Item1).ToHashSet();
@@ -634,7 +634,7 @@ public sealed class MediarrServer : IAsyncDisposable
 
         app.MapGet("/api/movies", () => Results.Json(Analysis.Movies(_store.Data)));
         app.MapGet("/api/movies/{key}", (string key) =>
-            Analysis.Movie(_store.Data, key, Analysis.Today(), Wait()) is object o ? Results.Json(o) : Results.NotFound());
+            Analysis.Movie(_store.Data, key, Analysis.Today(), Wait(), MapPath) is object o ? Results.Json(o) : Results.NotFound());
         app.MapGet("/api/search/movies", async (string? q, HttpContext c) =>
         {
             q = (q ?? "").Trim();

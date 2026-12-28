@@ -55,48 +55,59 @@ public static class Analysis
     /// 3. Anything still unpaired with the same number counts too (dates disagree, but it's the best guess).</summary>
     public static EpMatch MatchEps(ShowRec s)
     {
+        // 2.4.0: specials (season 0) are matched only against specials, so a special can't take a regular episode that
+        // aired the same week (or the other way round). Each part uses the same rules.
+        var reg = MatchCore(s, s.Episodes.Where(e => e.S != 0).ToList(), s.Have.Where(h => h.S != 0).ToList());
+        var sp = MatchCore(s, s.Episodes.Where(e => e.S == 0).ToList(), s.Have.Where(h => h.S == 0).ToList());
+        var map = new Dictionary<(int, int), HaveEp>(reg.Map);
+        foreach (var kv in sp.Map) map[kv.Key] = kv.Value;
+        return new EpMatch(WithCovered(s, map.Keys.ToHashSet()), reg.Extras.Concat(sp.Extras).ToList(), reg.ByDate + sp.ByDate, map);
+    }
+
+    static (Dictionary<(int, int), HaveEp> Map, List<HaveEp> Extras, int ByDate) MatchCore(ShowRec s, List<SrcEp> eps, List<HaveEp> haves)
+    {
         var map = new Dictionary<(int, int), HaveEp>();
         var used = new HashSet<HaveEp>(ReferenceEqualityComparer.Instance);
         var bySE = new Dictionary<(int, int), HaveEp>();
-        foreach (var h in s.Have) bySE.TryAdd((h.S, h.E), h);
+        foreach (var h in haves) bySE.TryAdd((h.S, h.E), h);
         void Take((int, int) k, HaveEp h) { map[k] = h; used.Add(h); }
 
         var by = s.MatchBy ?? "auto";
         if (by == "numbers")
         {
             // Episode numbers only: Plex's S03E12 is the source's S03E12, whatever the air dates say.
-            foreach (var e in s.Episodes)
+            foreach (var e in eps)
                 if (bySE.TryGetValue((e.S, e.E), out var h)) Take((e.S, e.E), h);
-            return new EpMatch(WithCovered(s, map.Keys.ToHashSet()), s.Have.Where(h => !used.Contains(h)).ToList(), 0, map);
+            return (map, haves.Where(h => !used.Contains(h)).ToList(), 0);
         }
         if (by == "auto")
         {
             // 0. Seasons whose numbering lines up (every Plex episode number in the season exists in the source season)
             //    match by number, like Plex does. Dates only come into it for seasons that don't line up.
-            var srcNums = s.Episodes.GroupBy(e => e.S).ToDictionary(g => g.Key, g => g.Select(e => e.E).ToHashSet());
-            var lined = s.Have.GroupBy(h => h.S)
+            var srcNums = eps.GroupBy(e => e.S).ToDictionary(g => g.Key, g => g.Select(e => e.E).ToHashSet());
+            var lined = haves.GroupBy(h => h.S)
                 .Where(g => srcNums.TryGetValue(g.Key, out var nums) && g.All(h => nums.Contains(h.E)))
                 .Select(g => g.Key).ToHashSet();
-            foreach (var e in s.Episodes)
+            foreach (var e in eps)
                 if (lined.Contains(e.S) && bySE.TryGetValue((e.S, e.E), out var h) && !used.Contains(h)) Take((e.S, e.E), h);
         }
 
-        foreach (var e in s.Episodes)
+        foreach (var e in eps)
             if (!map.ContainsKey((e.S, e.E)) && bySE.TryGetValue((e.S, e.E), out var h) && !used.Contains(h) && Near(e.Air, h.Air)) Take((e.S, e.E), h);
 
         int byDate = 0;
         // 2. Everything left over is lined up in order (both lists sorted by season/episode), pairing episodes whose air dates
         //    are close. Keeping the order means one odd date in the source can't pull in the wrong episode.
-        var srcLeft = s.Episodes.Where(e => !map.ContainsKey((e.S, e.E))).OrderBy(e => e.S).ThenBy(e => e.E).ToList();
-        var plexLeft = s.Have.Where(h => !used.Contains(h)).OrderBy(h => h.S).ThenBy(h => h.E).ToList();
+        var srcLeft = eps.Where(e => !map.ContainsKey((e.S, e.E))).OrderBy(e => e.S).ThenBy(e => e.E).ToList();
+        var plexLeft = haves.Where(h => !used.Contains(h)).OrderBy(h => h.S).ThenBy(h => h.E).ToList();
         if (srcLeft.Count > 0 && plexLeft.Count > 0 && (long)srcLeft.Count * plexLeft.Count <= 6_000_000)
             foreach (var (e, h) in Align(srcLeft, plexLeft)) { Take((e.S, e.E), h); byDate++; }
 
         // 5. Same number, even though the dates disagree.
-        foreach (var e in s.Episodes)
+        foreach (var e in eps)
             if (!map.ContainsKey((e.S, e.E)) && bySE.TryGetValue((e.S, e.E), out var h) && !used.Contains(h)) Take((e.S, e.E), h);
 
-        return new EpMatch(WithCovered(s, map.Keys.ToHashSet()), s.Have.Where(h => !used.Contains(h)).ToList(), byDate, map);
+        return (map, haves.Where(h => !used.Contains(h)).ToList(), byDate);
     }
 
     /// <summary>Order-preserving alignment (edit-distance style) of leftover source and Plex episodes.
@@ -207,7 +218,13 @@ public static class Analysis
         bool yearOk = year == null || srcYear == null || Math.Abs(year.Value - srcYear.Value) <= 1;
         return !(nameOk && yearOk);
     }
-    public static HashSet<int>? Off(LibraryData d, string key) => d.UnmonitoredSeasons.TryGetValue(key, out var o) && o.Count > 0 ? o : null;
+    /// <summary>Seasons not monitored for a show. 2.4.0: specials (season 0) are in it unless turned on for the show.</summary>
+    public static HashSet<int>? Off(LibraryData d, string key)
+    {
+        var o = d.UnmonitoredSeasons.TryGetValue(key, out var x) ? new HashSet<int>(x) : new HashSet<int>();
+        if (!d.SpecialsOn.Contains(key)) o.Add(0);
+        return o;
+    }
     static TrackMode? ModeOf(LibraryData d, string key) => d.ShowModes.TryGetValue(key, out var m) ? m : null;
     static object ModeJson(TrackMode? m) => new { mode = m?.Mode ?? "all", days = m?.Days ?? 7, from = m?.From };
 
@@ -220,6 +237,7 @@ public static class Analysis
         SrcEp? next = null;
         foreach (var e in s.Episodes)
         {
+            if (e.S == 0 && off?.Contains(0) == true) continue;   // 2.4.0: specials only count when turned on
             var st = EpState(e, have, today, cutoff, off);
             if (st == "have") haveN++;
             if (st == "missing") missing++;
@@ -237,7 +255,7 @@ public static class Analysis
             wdHistory = s.HwAir != null,
             watchedThrough = mode?.Mode == "watchdelete" ? (s.HwAir ?? (mode.From is string f && DateOnly.TryParse(f, out var fd) ? fd.AddDays(-1).ToString("yyyy-MM-dd") : null)) : null, error = s.NoListing ? null : s.MetaError, noListing = s.NoListing, tracking = ModeJson(mode),
             added = s.AddedAt, size = s.SizeBytes, imdb = s.ImdbId, tmdb = s.TmdbId,
-            seasonsOff = off?.Count ?? 0, sourceId = s.SourceId, plexOrdering = s.PlexOrdering, sourceTitle = s.SourceTitle, sourceYear = s.SourceYear, manual, suspect = !manual && Suspect(s), confirmed = Confirmed(s),
+            seasonsOff = off?.Count(n => n != 0) ?? 0, specialsOn = off?.Contains(0) != true, sourceId = s.SourceId, plexOrdering = s.PlexOrdering, sourceTitle = s.SourceTitle, sourceYear = s.SourceYear, manual, suspect = !manual && Suspect(s), confirmed = Confirmed(s),
             have = haveN, aired, missing, upcoming, plexEpisodes = s.Have.Count,
             next = next == null ? null : new { s = next.S, e = next.E, title = next.Title, air = next.Air },
             poster = s.Thumb != null && !s.NotInPlex ? PlexImg(s.Key, s.Thumb) : s.PosterUrl
@@ -257,7 +275,7 @@ public static class Analysis
             var a = group[0]; var b = group[^1];
             return group.All(x => x.S == a.S) ? $"E{a.E:00}–E{b.E:00}" : $"S{a.S:00}E{a.E:00}–S{b.S:00}E{b.E:00}";
         }
-        var seasons = s.Episodes.GroupBy(e => e.S).OrderBy(g => g.Key).Select(g =>
+        var seasons = s.Episodes.GroupBy(e => e.S).OrderBy(g => g.Key == 0 ? int.MaxValue : g.Key).Select(g =>   // 2.4.0: specials last
         {
             var files = new List<HaveEp>();
             var eps = g.OrderBy(e => e.E).Select(e =>
@@ -383,7 +401,7 @@ public static class Analysis
         }).ToList();
     }
 
-    public static object? Movie(LibraryData d, string key, string today, int waitDays)
+    public static object? Movie(LibraryData d, string key, string today, int waitDays, Func<string, string>? mapPath = null)
     {
         var m = d.Movies.FirstOrDefault(x => x.Key == key);
         if (m == null) return null;
@@ -401,7 +419,9 @@ public static class Analysis
             imdb = m.Ids.TryGetValue("imdb", out var im) ? im : null, error = m.NoListing ? null : m.MetaError, noListing = m.NoListing, fetched = m.MetaFetchedUtc,
             sourceTitle = m.SourceTitle, sourceYear = m.SourceYear, manual, suspect = !manual && Suspect(m), confirmed = Confirmed(m),
             poster = MoviePoster(d, m), collection = col,
-            res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files, overview = manual && m.SourceSummary != null ? m.SourceSummary : m.Summary ?? m.SourceSummary, rating = m.Rating
+            res = m.Res, hdr = m.Hdr, codec = m.Codec, files = m.Files, overview = manual && m.SourceSummary != null ? m.SourceSummary : m.Summary ?? m.SourceSummary, rating = m.Rating,
+            // 2.4.0: each file's path (mapped to this PC's drive letters) and size, for the File lines on the movie page
+            fileList = (m.Fl ?? new()).DistinctBy(f => f.P, StringComparer.OrdinalIgnoreCase).Select(f => new { plex = f.P, path = mapPath == null ? f.P : mapPath(f.P), size = f.Sz }).ToList()
         };
     }
 
