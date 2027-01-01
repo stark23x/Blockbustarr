@@ -520,3 +520,8 @@ a.btn.disabled { pointer-events: none; opacity: .5; }
 .note.warn .btn { margin-left: 6px; vertical-align: middle; }
 /* 2.3.4 folder size */
 .folderline .foldersize { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 2.5.0 show page for watch-list shows */
+.tmdbseasons { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tmdbseasons td { padding: 8px 16px; border-top: 1px solid var(--border); }
+.tmdbseasons tr:first-child td { border-top: 0; }
+.tmdbseasons td:first-child { font-weight: 600; width: 40%; }

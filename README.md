@@ -21,6 +21,7 @@ It **only reads** from Plex. The one exception is your star rating: if you click
 
 - **TV Shows**
   - Every show in your Plex TV libraries, with missing episodes per season, file names, resolution and size (per season, per folder and in total).
+  - Anime and other shows from TheTVDB show **English episode titles** where TheTVDB has them.
   - **Specials** (season 0) are listed on each show page. They're not monitored by default, so missing specials don't count as missing; turn them on per show.
   - Tracking modes per show: *All episodes*, *Watch and delete* (only episodes newer than the last one you had count as missing), *Recent only* and *Upcoming only*.
   - **Fix match** lets you pick a different TVDB, TVMaze, TMDB or IMDb entry and episode order, and choose whether episodes match by number or by air date.
@@ -33,9 +34,9 @@ It **only reads** from Plex. The one exception is your star rating: if you click
   - TMDB collections show which parts you have and which are missing. Every movie, owned or missing, has its own page with release dates, its file paths (with Copy and Open folder) and a Refresh button. **Forget this movie** clears what Blockbustarr has saved for a movie (never your files or Plex) so the next full refresh reads it fresh from Plex.
 - **Advanced search**: find files across your library by type (for example every `.avi`), size (tiny or huge files), files unusually small or big for their show, resolution, video codec, HDR, multiple versions or recently added. One row per file, sortable, with Copy paths and Export CSV.
 - **Backups**: daily or weekly, at a time you choose, to any folder (another drive, a NAS, OneDrive). Keeps the newest copies you choose and restores in two clicks.
-- **Missing**: Sonarr-style "Wanted" lists for TV and movies, with sorting and paging.
+- **Missing**: Sonarr-style "Wanted" lists for TV and movies, with sorting, paging and **Export CSV**.
 - **Calendar**: episodes and movie releases by day.
-- **Coming Soon**: upcoming movies and shows you don't have yet, from TMDB. Filter by language, popularity, streaming service, network and genre, mark titles *Not interested*, or *Watch for this* to put them on your calendar.
+- **Coming Soon**: upcoming movies and shows you don't have yet, from TMDB. Filter by language, popularity, streaming service, network and genre, mark titles *Not interested*, or *Watch for this* to put them on your calendar. Every watched title has its own page, shows included.
 - **Your Plex star ratings** on detail pages. You can change them from the Blockbustarr window.
 - **Use it from any computer at home.** It has a built-in HTTPS web server with a password, so you can open it in a browser on your network.
 

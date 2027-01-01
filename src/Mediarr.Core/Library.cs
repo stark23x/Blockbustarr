@@ -402,6 +402,7 @@ public sealed class Refresher
             if (next.NoListing.TryGetValue("show:" + s.Key, out var nl) && nl == MatchKey(s, next)) return false;   // 2.3.2: you said no listing exists
             if (everything || s.MetaFetchedUtc == null || s.MetaIdsKey != MatchKey(s, next)) return true;
             if (s.MetaError == null && s.SourceTitle == null) return true;   // one-time: older versions didn't save the matched title
+            if (s.MetaError == null && s.Source == "TVDB" && s.MetaVer < 2) return true;   // 2.5.0 one-time: re-read for English episode titles
             var age = now - s.MetaFetchedUtc.Value;
             if (s.MetaError != null) return age > TimeSpan.FromHours(24);
             if (string.Equals(s.Status, "Ended", StringComparison.OrdinalIgnoreCase) || string.Equals(s.Status, "Canceled", StringComparison.OrdinalIgnoreCase))
@@ -843,7 +844,7 @@ public sealed class Refresher
         catch (UnauthorizedAccessException) { throw; }
         catch (OperationCanceledException) { throw; }
         catch (Exception e) { s.MetaError = e.Message; }
-        s.MetaFetchedUtc = DateTime.UtcNow; s.MetaIdsKey = MatchKey(s, d);
+        s.MetaFetchedUtc = DateTime.UtcNow; s.MetaIdsKey = MatchKey(s, d); s.MetaVer = 2;
     }
 
     ImdbData? _imdb;

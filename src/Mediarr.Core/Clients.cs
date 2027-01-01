@@ -514,12 +514,39 @@ public sealed class TvdbClient
             if (list.Count == 0 || J.Str(n?["links"], "next") == null) break;
         }
         eps = eps.GroupBy(e => (e.S, e.E)).Select(g => g.First()).OrderBy(e => e.S).ThenBy(e => e.E).ToList();
+        // 2.5.0: TVDB sends episode titles in the show's original language (Japanese for most anime). Ask for the English
+        // list too and use its title wherever there is one; episodes with no English title keep the original.
+        if (J.Str(d, "originalLanguage") is string lang && lang != "eng" && eps.Count > 0)
+        {
+            try
+            {
+                var en = new Dictionary<(int, int), string>();
+                for (int page = 0; page < 40; page++)
+                {
+                    var n = await Get($"/series/{Uri.EscapeDataString(id)}/episodes/{order}/eng?page={page}", ct);
+                    var list = J.Arr(n?["data"], "episodes").ToList();
+                    foreach (var e in list)
+                    {
+                        var s = J.Int(e, "seasonNumber"); var num = J.Int(e, "number");
+                        if (order == "absolute") { s = 1; num = J.Int(e, "absoluteNumber") is int a && a > 0 ? a : num; }
+                        if (s is >= 0 && num is > 0 && J.Str(e, "name") is { Length: > 0 } nm && !LooksForeign(nm)) en.TryAdd((s.Value, num.Value), nm);
+                    }
+                    if (list.Count == 0 || J.Str(n?["links"], "next") == null) break;
+                }
+                foreach (var e in eps) if (en.TryGetValue((e.S, e.E), out var nm)) e.Title = nm;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* no English list: keep the original titles */ }
+        }
         var first = J.Str(d, "firstAired");
         var imdb = J.Arr(d, "remoteIds").FirstOrDefault(r => J.Str(r, "sourceName")?.Contains("IMDB", StringComparison.OrdinalIgnoreCase) == true);
         var tmdb = J.Arr(d, "remoteIds").FirstOrDefault(r => J.Str(r, "sourceName")?.Contains("TheMovieDB", StringComparison.OrdinalIgnoreCase) == true);
         return new SourceShow("TVDB", id, J.Str(d?["status"], "name"), J.Str(d?["originalNetwork"], "name") ?? J.Str(d?["latestNetwork"], "name"), eps,
             J.Str(imdb, "id"), J.Str(tmdb, "id"), J.Str(d, "name"), first is { Length: >= 4 } && int.TryParse(first[..4], out var y) ? y : null);
     }
+
+    /// <summary>TVDB's "English" list can still carry the original title when no translation exists: mostly CJK script.</summary>
+    static bool LooksForeign(string s) => s.Count(ch => ch >= 0x3040 && ch <= 0x30FF || ch >= 0x4E00 && ch <= 0x9FFF || ch >= 0xAC00 && ch <= 0xD7AF) * 2 > s.Length;
 
     public async Task<List<ShowHit>> SearchAsync(string q, CancellationToken ct)
     {

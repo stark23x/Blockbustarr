@@ -45,7 +45,7 @@ public sealed class NullBridge : IHostBridge
 public sealed class MediarrServer : IAsyncDisposable
 {
     string MapPath(string p) => PathMap.Apply(_settings.Current.PathMaps, p);
-    public const string Version = "2.4.0";
+    public const string Version = "2.5.0";
     const string CookieName = "mediarr_session";
 
     readonly SettingsStore _settings; readonly LibraryStore _store; readonly Refresher _refresher; readonly CertManager _certs;
@@ -614,6 +614,28 @@ public sealed class MediarrServer : IAsyncDisposable
             if (det == null && !_store.Data.Collections.Values.Any(x => x.Parts.Any(p => p.TmdbId == id))) return Results.Json(new { error = err ?? "TMDB has no movie with that id." }, statusCode: 404);
             return Results.Json(TmdbMovieJson(id, det, err));
         });
+        // ---------- 2.5.0: a page for a TV show you don't track yet (watch list, Coming Soon), from TMDB
+        app.MapGet("/api/tmdbshow/{id:int}", async (int id, HttpContext c) =>
+        {
+            if (id <= 0) return Results.NotFound();
+            if (_store.Data.Shows.FirstOrDefault(s => s.TmdbId == id.ToString()) is ShowRec own) return Results.Json(new { id, owned = own.Key });
+            JsonObject? det = null; string? err = null;
+            try { using var cts = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted); cts.CancelAfter(TimeSpan.FromSeconds(20)); det = await TmdbShowAsync(id, false, cts.Token); }
+            catch (Exception e) { err = "Couldn't reach TMDB: " + e.GetBaseException().Message; }
+            if (det == null && err == null) err = _refresherTmdb().Enabled ? null : "Add a TMDB key in Settings to see the details.";
+            var w = _store.Data.Watching.FirstOrDefault(x => x.Kind == "tv" && x.Id == id);
+            if (det == null && w == null) return Results.Json(new { error = err ?? "TMDB has no show with that id." }, statusCode: 404);
+            det ??= new JsonObject { ["title"] = w!.Title, ["year"] = w.Year, ["network"] = w.Network, ["poster"] = Analysis.TmdbImg(w.Poster), ["genres"] = new JsonArray(), ["seasons"] = new JsonArray() };
+            det["id"] = id; det["owned"] = null; det["error"] = err; det["watching"] = w != null;
+            return Results.Json(det);
+        });
+        app.MapPost("/api/tmdbshow/{id:int}/refresh", async (int id, HttpContext c) =>
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted); cts.CancelAfter(TimeSpan.FromSeconds(30));
+            try { await TmdbShowAsync(id, true, cts.Token); return Results.Json(new { ok = true }); }
+            catch (Exception e) { return Results.Json(new { error = e.GetBaseException().Message }, statusCode: 502); }
+        });
+
         // Refresh: TMDB details and its collections again, then look for it in Plex.
         app.MapPost("/api/tmdbmovie/{id:int}/refresh", async (int id, HttpContext c) =>
         {
@@ -716,6 +738,33 @@ public sealed class MediarrServer : IAsyncDisposable
             return Results.Json(Analysis.Calendar(_store.Data, f, t, Analysis.Today(), Wait(), all ?? false));
         });
         app.MapGet("/api/missing", () => Results.Json(Analysis.Missing(_store.Data, Analysis.Today(), Wait())));
+        // 2.5.0: the Missing lists as CSV (what the Missing TV / Missing Movies pages show)
+        app.MapGet("/api/missing.csv", (string? kind) =>
+        {
+            var m = System.Text.Json.JsonSerializer.SerializeToNode(Analysis.Missing(_store.Data, Analysis.Today(), Wait()))!;
+            var sb = new System.Text.StringBuilder("\uFEFF");
+            string Row(params string?[] cells) => string.Join(",", cells.Select(FileSearch.Csv)) + "\r\n";
+            if (kind == "movies")
+            {
+                sb.Append(Row("Title", "Release", "Collection", "TMDB id"));
+                foreach (var c in J.Arr(m, "collections"))
+                    foreach (var p in J.Arr(c, "parts").Where(p => J.Str(p, "state") == "missing"))
+                        sb.Append(Row(J.Str(p, "title"), J.Str(p, "release"), J.Str(c, "name"), J.Str(p, "tmdbId")));
+                foreach (var w in J.Arr(m, "watching").Where(w => J.Str(w, "kind") == "movie"))
+                    sb.Append(Row(J.Str(w, "title"), J.Str(w, "date"), "Coming Soon watch list", J.Str(w, "id")));
+                return Results.File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv; charset=utf-8", "blockbustarr-missing-movies.csv");
+            }
+            sb.Append(Row("Show", "Year", "Season", "Episode", "Code", "Title", "Air date"));
+            foreach (var s in J.Arr(m, "shows"))
+                foreach (var e in J.Arr(s, "episodes"))
+                {
+                    int sn = J.Int(e, "s") ?? 0, en = J.Int(e, "e") ?? 0;
+                    sb.Append(Row(J.Str(s, "title"), J.Str(s, "year"), sn.ToString(), en.ToString(), $"S{sn:00}E{en:00}", J.Str(e, "title"), J.Str(e, "air")));
+                }
+            foreach (var w in J.Arr(m, "watching").Where(w => J.Str(w, "kind") == "tv"))
+                sb.Append(Row(J.Str(w, "title"), J.Str(w, "year"), "", "", J.Str(w, "dateKind") ?? "Premiere", "From your Coming Soon watch list", J.Str(w, "date")));
+            return Results.File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv; charset=utf-8", "blockbustarr-missing-tv.csv");
+        });
 
         // ---------- images (signed-in only; only posters for items in the library)
         app.MapGet("/img/plex/{key}", async (string key, HttpContext c) =>
@@ -1099,6 +1148,40 @@ public sealed class MediarrServer : IAsyncDisposable
         };
         _tmdbMovies[id] = (DateTime.UtcNow, d);
         return d;
+    }
+
+    readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime At, JsonObject D)> _tmdbShows = new();
+    /// <summary>2.5.0: TMDB TV details for the show page of a show you don't track (cached a day).</summary>
+    async Task<JsonObject?> TmdbShowAsync(int id, bool fresh, CancellationToken ct)
+    {
+        if (!fresh && _tmdbShows.TryGetValue(id, out var c) && DateTime.UtcNow - c.At < TimeSpan.FromHours(24)) return (JsonObject)c.D.DeepClone();
+        var tm = _refresherTmdb();
+        if (!tm.Enabled) return null;
+        var n = await tm.RawAsync($"/tv/{id}?language=en-US&append_to_response=external_ids", ct);
+        if (n == null) return null;
+        var title = J.Str(n, "name") ?? J.Str(n, "original_name") ?? "?";
+        var orig = J.Str(n, "original_name");
+        var first = J.Date(J.Str(n, "first_air_date"));
+        JsonObject? Ep(JsonNode? e) => e == null ? null : new JsonObject
+        {
+            ["s"] = J.Int(e, "season_number"), ["e"] = J.Int(e, "episode_number"), ["air"] = J.Date(J.Str(e, "air_date")), ["title"] = J.Str(e, "name")
+        };
+        var d = new JsonObject
+        {
+            ["title"] = title, ["original"] = orig != null && !string.Equals(orig, title, StringComparison.OrdinalIgnoreCase) ? orig : null,
+            ["year"] = first is { Length: >= 4 } ? int.Parse(first[..4]) : null, ["firstAir"] = first, ["lastAir"] = J.Date(J.Str(n, "last_air_date")),
+            ["overview"] = J.Str(n, "overview"), ["poster"] = Analysis.TmdbImg(J.Str(n, "poster_path")), ["status"] = J.Str(n, "status"),
+            ["network"] = J.Arr(n, "networks").Select(x => J.Str(x, "name")).FirstOrDefault(x => x != null),
+            ["genres"] = new JsonArray(J.Arr(n, "genres").Select(g => J.Str(g, "name")).Where(g => g != null).Select(g => (JsonNode)JsonValue.Create(g)!).ToArray()),
+            ["seasonsCount"] = J.Int(n, "number_of_seasons"), ["episodesCount"] = J.Int(n, "number_of_episodes"),
+            ["next"] = Ep(n["next_episode_to_air"]), ["last"] = Ep(n["last_episode_to_air"]),
+            ["seasons"] = new JsonArray(J.Arr(n, "seasons").Where(s => J.Int(s, "season_number") is >= 0)
+                .OrderBy(s => J.Int(s, "season_number") == 0 ? int.MaxValue : J.Int(s, "season_number"))
+                .Select(s => (JsonNode)new JsonObject { ["season"] = J.Int(s, "season_number"), ["name"] = J.Str(s, "name"), ["episodes"] = J.Int(s, "episode_count"), ["air"] = J.Date(J.Str(s, "air_date")) }).ToArray()),
+            ["imdb"] = J.Str(n["external_ids"], "imdb_id"), ["tvdb"] = J.Str(n["external_ids"], "tvdb_id")
+        };
+        _tmdbShows[id] = (DateTime.UtcNow, d);
+        return (JsonObject)d.DeepClone();
     }
 
     object TmdbMovieJson(int id, JsonObject? det, string? error)

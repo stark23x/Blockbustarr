@@ -25,6 +25,7 @@ public sealed class ShowRec
     public string? Status { get; set; }                 // Running, Ended, ...
     public string? Network { get; set; }
     public DateTime? MetaFetchedUtc { get; set; }
+    public int MetaVer { get; set; }                     // 2.5.0: 2 = episode list read with English TVDB titles
     public string? MetaError { get; set; }
     public string? MetaIdsKey { get; set; }             // ids used for the last fetch; refetch when Plex ids change
     public List<SrcEp> Episodes { get; set; } = new();  // from the source (no specials)

@@ -306,3 +306,15 @@ Same pages in the desktop window and in any browser on the network.
 - Movie page: a Path line per file (MovieRec.Fl): mapped path (Plex's on hover), size, Copy, Open folder (local only,
   via /api/files/open with Plex's path). Movie JSON: fileList [{plex, path, size}].
 - Tests: the poster test without fixture images now expects Plex's stored artwork (2.3.5 fallback), not 404.
+
+## 2.5.0
+- TVDB: for shows whose originalLanguage isn't eng, ShowAsync also reads the /eng episode list and uses its titles
+  (skipping missing ones and ones that are mostly CJK script, which TVDB returns when there's no translation).
+  ShowRec.MetaVer = 2 when read this way; Due() re-reads TVDB shows with MetaVer < 2 once.
+- /api/missing.csv?kind=tv|movies: UTF-8 BOM, CRLF, FileSearch.Csv (formula guard, now public). TV: Show, Year,
+  Season, Episode, Code, Title, Air date (+ watch-list shows). Movies: Title, Release, Collection, TMDB id.
+  Export CSV button in the Missing pager.
+- /api/tmdbshow/{id} (+ /refresh): TMDB /tv/{id}?append_to_response=external_ids, cached 24 h; owned → {owned:key}.
+  Page pageTmdbShow: status pill, next/latest episode, seasons table (specials last), IMDb/TMDB, Watch for this,
+  Track this show (/api/shows/add source TMDB; 409 with key opens the existing show). api() errors carry .data.
+- Tests: fake TVDB has a translated-episodes route and a "Japanese" switch; fake TMDB TV 910002 has seasons/ids.

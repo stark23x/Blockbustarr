@@ -160,7 +160,12 @@ var upTv = new Dictionary<int, JsonObject>
     [910001] = new() { ["id"] = 910001, ["name"] = "New Series", ["original_language"] = "en", ["popularity"] = 40.0, ["first_air_date"] = Ahead(15),
         ["networks"] = new JsonArray(new JsonObject { ["name"] = "HBO" }), ["genres"] = new JsonArray(new JsonObject { ["name"] = "Sci-Fi & Fantasy" }) },
     [910002] = new() { ["id"] = 910002, ["name"] = "Returning Show", ["original_language"] = "en", ["popularity"] = 30.0, ["first_air_date"] = "2020-01-01",
-        ["next_episode_to_air"] = new JsonObject { ["season_number"] = 3, ["episode_number"] = 1, ["air_date"] = Ahead(40) }, ["networks"] = new JsonArray(new JsonObject { ["name"] = "Netflix" }) },
+        ["next_episode_to_air"] = new JsonObject { ["season_number"] = 3, ["episode_number"] = 1, ["air_date"] = Ahead(40) }, ["networks"] = new JsonArray(new JsonObject { ["name"] = "Netflix" }),
+        ["overview"] = "A returning show.", ["number_of_seasons"] = 2, ["status"] = "Returning Series",
+        ["seasons"] = new JsonArray(new JsonObject { ["season_number"] = 0, ["name"] = "Specials", ["episode_count"] = 1 },
+            new JsonObject { ["season_number"] = 1, ["name"] = "Season 1", ["episode_count"] = 8, ["air_date"] = "2020-01-01" },
+            new JsonObject { ["season_number"] = 2, ["name"] = "Season 2", ["episode_count"] = 8, ["air_date"] = "2022-01-01" }),
+        ["external_ids"] = new JsonObject { ["imdb_id"] = "tt9100002", ["tvdb_id"] = 4100002 } },
     [910003] = new() { ["id"] = 910003, ["name"] = "Running Show", ["original_language"] = "en", ["popularity"] = 20.0, ["first_air_date"] = "2020-01-01",
         ["next_episode_to_air"] = new JsonObject { ["season_number"] = 2, ["episode_number"] = 5, ["air_date"] = Ahead(3) } },
 };
@@ -226,6 +231,7 @@ var imdbFake = Fake(32495, a =>
 });
 const string TvdbKey = "test-tvdb-key", TvdbTok = "tvdb-token-1";
 var tvdbLogins = 0;
+var tvdbJapanese = false;   // 2.5.0 test switch: Guidance pretends to be a Japanese show
 var tvdb = Fake(32496, a =>
 {
     a.MapPost("/v4/login", async (HttpContext c) =>
@@ -238,7 +244,18 @@ var tvdb = Fake(32496, a =>
     a.Use(async (c, next) => { if (c.Request.Path.StartsWithSegments("/v4/login")) { await next(); return; } if (c.Request.Headers.Authorization != "Bearer " + TvdbTok) { c.Response.StatusCode = 401; return; } await next(); });
     a.MapGet("/v4/series/{id}/extended", (string id) => id != "315122" ? Results.NotFound() : Results.Text(new JsonObject { ["data"] = new JsonObject {
         ["name"] = "Guidance", ["firstAired"] = "2015-10-19", ["status"] = new JsonObject { ["name"] = "Ended" }, ["originalNetwork"] = new JsonObject { ["name"] = "go90" },
+        ["originalLanguage"] = tvdbJapanese ? "jpn" : "eng",
         ["remoteIds"] = new JsonArray(new JsonObject { ["id"] = "tt5637544", ["sourceName"] = "IMDB" }) } }.ToJsonString(), "application/json"));
+    a.MapGet("/v4/series/{id}/episodes/{order}/{lang}", (string id, string order, string lang, int page) =>   // 2.5.0: translated list
+    {
+        if (id != "315122" || lang != "eng") return Results.NotFound();
+        var eps = new JsonArray();
+        if (page == 0)
+            foreach (var (g, i) in guidance.Select((g, i) => (g, i)))
+                eps.Add(new JsonObject { ["seasonNumber"] = g.S, ["number"] = g.E, ["aired"] = g.Air,
+                    ["name"] = i == 0 ? "ガイダンス" : i == 1 ? null : $"English {g.S}.{g.E}" });   // 1st: no translation (original script), 2nd: none at all
+        return Results.Text(new JsonObject { ["data"] = new JsonObject { ["episodes"] = eps }, ["links"] = new JsonObject { ["next"] = null } }.ToJsonString(), "application/json");
+    });
     a.MapGet("/v4/series/{id}/episodes/{order}", (string id, string order, int page) =>
     {
         if (id != "315122") return Results.NotFound();
@@ -247,7 +264,7 @@ var tvdb = Fake(32496, a =>
             foreach (var (g, i) in guidance.Select((g, i) => (g, i)))
                 eps.Add(order == "dvd"
                     ? new JsonObject { ["seasonNumber"] = 1, ["number"] = i + 1, ["name"] = $"Part {i + 1}", ["aired"] = DateOnly.Parse(g.Air).AddDays(60).ToString("yyyy-MM-dd") }   // DVD: one season, other dates
-                    : new JsonObject { ["seasonNumber"] = g.S, ["number"] = g.E, ["name"] = $"Episode {g.S}.{g.E}", ["aired"] = g.Air });
+                    : new JsonObject { ["seasonNumber"] = g.S, ["number"] = g.E, ["name"] = tvdbJapanese ? $"第{g.E}話" : $"Episode {g.S}.{g.E}", ["aired"] = g.Air });
         return Results.Text(new JsonObject { ["data"] = new JsonObject { ["episodes"] = eps }, ["links"] = new JsonObject { ["next"] = null } }.ToJsonString(), "application/json");
     });
     a.MapGet("/v4/search", (string query) => Results.Text(new JsonObject { ["data"] = new JsonArray(new JsonObject { ["tvdb_id"] = "315122", ["name"] = "Guidance", ["year"] = "2015",
@@ -1258,6 +1275,53 @@ Check(ms!["results"]!.AsArray().Count >= 3, "movie search");
     var fl = mj["fileList"]!.AsArray();
     Check(fl.Count == mk.Fl!.Select(f => f.P).Distinct(StringComparer.OrdinalIgnoreCase).Count() && fl[0]!["plex"]!.ToString() == mk.Fl[0].P && fl[0]!["size"]!.GetValue<long>() == mk.Fl[0].Sz,
         $"movie page gets each file's path and size ({fl[0]!["path"]})");
+}
+
+// ---------- 2.5.0: English TVDB titles, Missing as CSV, pages for shows you don't track
+{
+    // English titles: a Japanese TVDB show gets its English episode titles; no translation keeps the original
+    tvdbJapanese = true;
+    var rr = await lan.SendAsync(Post(lanBase + "/api/shows/1997/refresh", new { }));
+    var gd25 = lib.Data.Shows.First(x => x.Key == "1997");
+    var g0 = guidance[0]; var g1 = guidance[1]; var g2 = guidance[2];
+    string? T((int S, int E) k) => gd25.Episodes.FirstOrDefault(e => e.S == k.S && e.E == k.E)?.Title;
+    Check(rr.IsSuccessStatusCode && T((g2.S, g2.E)) == $"English {g2.S}.{g2.E}", "Japanese show: English episode titles used (" + T((g2.S, g2.E)) + ")");
+    Check(T((g0.S, g0.E)) == $"第{g0.E}話" && T((g1.S, g1.E)) == $"第{g1.E}話", "no English title (or only the Japanese one): original kept");
+    Check(gd25.MetaVer == 2, "show marked as read with English titles");
+    tvdbJapanese = false;
+    await lan.SendAsync(Post(lanBase + "/api/shows/1997/refresh", new { }));
+    Check(lib.Data.Shows.First(x => x.Key == "1997").Episodes.Any(e => e.Title == $"Episode {g2.S}.{g2.E}"), "English-language show: titles as before, no extra lookup");
+    // one-time re-read: a TVDB show read by an older version is due again
+    var old = LibraryStore.Clone(lib.Data).Shows.First(x => x.Key == "1997"); old.MetaVer = 0; lib.UpdateShow(old);
+    var st0 = lib.Data.Shows.First(x => x.Key == "1997").MetaFetchedUtc;
+    await Task.Delay(300); await lan.SendAsync(Post(lanBase + "/api/refresh", new { }));
+    for (int i = 0; i < 300 && (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status"))!["refresh"]!["running"]!.GetValue<bool>(); i++) await Task.Delay(100);
+    Check(lib.Data.Shows.First(x => x.Key == "1997").MetaFetchedUtc != st0 && lib.Data.Shows.First(x => x.Key == "1997").MetaVer == 2, "TVDB shows from older versions are re-read once");
+
+    // Missing as CSV
+    var mj = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/missing"))!;
+    var tvCsv = await lan.GetAsync(lanBase + "/api/missing.csv?kind=tv");
+    var tvText = await tvCsv.Content.ReadAsStringAsync();
+    var tvLines = tvText.TrimStart('\uFEFF').Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+    Check(tvCsv.IsSuccessStatusCode && tvCsv.Content.Headers.ContentType!.MediaType == "text/csv" && tvLines[0] == "Show,Year,Season,Episode,Code,Title,Air date", "Missing TV CSV: header");
+    Check(tvLines.Length - 1 == mj["episodeCount"]!.GetValue<int>(), $"Missing TV CSV: one row per missing episode ({tvLines.Length - 1} / {mj["episodeCount"]})");
+    var mvLines = (await lan.GetStringAsync(lanBase + "/api/missing.csv?kind=movies")).TrimStart('\uFEFF').Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+    Check(mvLines[0] == "Title,Release,Collection,TMDB id" && mvLines.Length - 1 == mj["movieCount"]!.GetValue<int>(), $"Missing Movies CSV: one row per missing movie ({mvLines.Length - 1} / {mj["movieCount"]})");
+    Check(FileSearch.Csv("=HYPERLINK(1)") == "'=HYPERLINK(1)" && FileSearch.Csv("a,b") == "\"a,b\"", "CSV cells: formulas defused, commas quoted");
+    Check((await local.GetAsync(server.LocalBaseUrl + "/api/missing.csv")).IsSuccessStatusCode && (await Client(out _).GetAsync(lanBase + "/api/missing.csv")).StatusCode != HttpStatusCode.OK, "CSV needs to be signed in");
+
+    // page for a show you don't track
+    var sj = (await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/tmdbshow/910002"))!;
+    Check(sj["title"]!.ToString() == "Returning Show" && sj["network"]!.ToString() == "Netflix" && sj["owned"] == null && sj["imdb"]!.ToString() == "tt9100002", "show page: details from TMDB");
+    var sseas = sj["seasons"]!.AsArray();
+    Check(sseas.Count == 3 && sseas[0]!["season"]!.GetValue<int>() == 1 && sseas[2]!["season"]!.GetValue<int>() == 0 && sj["next"]!["s"]!.GetValue<int>() == 3, "seasons listed (specials last) and the next episode");
+    await lan.SendAsync(Post(lanBase + "/api/upcoming/watch", new { kind = "tv", id = 910002, on = true }));
+    Check((await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/tmdbshow/910002"))!["watching"]!.GetValue<bool>(), "shows whether it's on the watch list");
+    await lan.SendAsync(Post(lanBase + "/api/upcoming/watch", new { kind = "tv", id = 910002, on = false }));
+    Check((await lan.GetAsync(lanBase + "/api/tmdbshow/999999")).StatusCode == HttpStatusCode.NotFound, "unknown show: not found");
+    var tracked = lib.Data.Shows.FirstOrDefault(x => x.TmdbId != null && int.TryParse(x.TmdbId, out _));
+    if (tracked != null) Check((await lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/tmdbshow/" + tracked.TmdbId))!["owned"]!.ToString() == tracked.Key, "a show you already track opens its own page");
+    Check((await lan.SendAsync(Post(lanBase + "/api/tmdbshow/910002/refresh", new { }))).IsSuccessStatusCode, "show page Refresh");
 }
 int MissingMoviesNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingMovies"]!.GetValue<int>();
 int MissingEpsNow() => lan.GetFromJsonAsync<JsonObject>(lanBase + "/api/status").Result!["stats"]!["missingEpisodes"]!.GetValue<int>();

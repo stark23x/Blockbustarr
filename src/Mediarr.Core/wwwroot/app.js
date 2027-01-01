@@ -78,7 +78,7 @@
     const r = await fetch(path, o);
     let data = null; try { data = await r.json(); } catch { }
     if (r.status === 401 && path !== '/api/login') { session.authenticated = false; renderLogin(); throw new Error('Signed out'); }
-    if (!r.ok) throw new Error((data && data.error) || ('Error ' + r.status));
+    if (!r.ok) { const err = new Error((data && data.error) || ('Error ' + r.status)); err.data = data; throw err; }
     return data;
   }
   const pad = n => String(n).padStart(2, '0');
@@ -376,7 +376,7 @@
     els.content.replaceChildren(c);
     els.content.scrollTop = 0;
     try {
-      const fn = { shows: pageShows, show: pageShow, movies: pageMovies, movie: pageMovie, tmdbmovie: pageTmdbMovie, collections: pageCollections, collection: pageCollection, calendar: pageCalendar, soon: pageSoon, about: pageAbout, files: pageFiles, missing: pageMissing, settings: pageSettings }[page] || pageShows;
+      const fn = { shows: pageShows, show: pageShow, movies: pageMovies, movie: pageMovie, tmdbmovie: pageTmdbMovie, tmdbshow: pageTmdbShow, collections: pageCollections, collection: pageCollection, calendar: pageCalendar, soon: pageSoon, about: pageAbout, files: pageFiles, missing: pageMissing, settings: pageSettings }[page] || pageShows;
       await fn(c, arg, () => seq === routeSeq);
       if (seq === routeSeq && LIST_PAGES.has(page)) {
         const y = scrollMem[key] || 0;
@@ -1099,6 +1099,51 @@
     if (m.error) c.append(h('div', { class: 'note warn', text: m.error }));
   }
 
+  // 2.5.0: a page for a TV show you don't track yet (watch list, Coming Soon), from TMDB
+  async function pageTmdbShow(c, id, live) {
+    let m;
+    try { m = await api('/api/tmdbshow/' + encodeURIComponent(id)); }
+    catch (x) { if (!live()) return; c.append(emptyState('tv', 'Show not found', x.message)); return; }
+    if (!live()) return;
+    if (m.owned) { location.replace('#/show/' + encodeURIComponent(m.owned)); return; }
+    setTitle(m.title);
+    const today = new Date().toISOString().slice(0, 10);
+    const refresh = h('button', { class: 'btn sm', title: 'Get fresh details from TMDB', onclick: async e => {
+      const b = e.currentTarget; b.disabled = true; b.querySelector('svg').classList.add('spin');
+      try { await api(`/api/tmdbshow/${m.id}/refresh`, {}); toast('Details updated.'); route(); }
+      catch (x) { toast(x.message); b.disabled = false; b.querySelector('svg').classList.remove('spin'); }
+    } }, icon('refresh'), 'Refresh show');
+    const watchBtn = h('button', { class: 'btn sm' + (m.watching ? ' on' : ''), 'aria-pressed': String(!!m.watching), title: m.watching ? 'On your calendar. Click to stop watching for it.' : 'Put its premiere on your calendar and Missing TV', onclick: async () => {
+      try { await api('/api/upcoming/watch', { kind: 'tv', id: m.id, on: !m.watching }); toast(m.watching ? `Stopped watching for ${m.title}.` : `Watching for ${m.title}.`); poll(); route(); } catch (x) { toast(x.message); }
+    } }, icon(m.watching ? 'check' : 'eye'), m.watching ? 'Watching' : 'Watch for this');
+    const trackBtn = h('button', { class: 'btn sm', title: 'Track every episode, like a show in your Plex library (it appears in TV Shows)', onclick: async e => {
+      const b = e.currentTarget; b.disabled = true;
+      try { const r = await api('/api/shows/add', { source: 'TMDB', id: String(m.id) }); toast(`Tracking ${m.title}.`); poll(); location.hash = '#/show/' + encodeURIComponent(r.key); }
+      catch (x) { if (x.data && x.data.key) { location.hash = '#/show/' + encodeURIComponent(x.data.key); return; } toast(x.message); b.disabled = false; }
+    } }, icon('plus'), 'Track this show');
+    const upcoming = m.next && m.next.air && m.next.air >= today;
+    const state = upcoming ? 'upcoming' : m.status === 'Ended' || m.status === 'Canceled' ? 'tba' : 'missing';
+    const label = upcoming ? 'Coming up' : m.status || 'Not in your library';
+    const epLine = (k, e) => e && e.air ? h('span', { class: 'rdate' + (e.air >= today ? ' main' : '') }, h('b', { text: k }), ` ${epCode(e.s, e.e)} · ${fmtDate(e.air, true)}`, e.title ? h('span', { class: 'dim', text: ' · ' + e.title }) : null) : null;
+    const dates = [epLine('Next', m.next), epLine('Latest', m.last)].filter(Boolean);
+    c.append(h('div', { class: 'hero' }, posterBox(m.poster, m.title), h('div', { class: 'grow' },
+      h('div', { class: 'ep' }, h('a', { href: m.watching ? '#/soon/watching' : '#/soon', text: m.watching ? '‹ Watch list' : '‹ Coming Soon' })),
+      h('h2', {}, m.title, ' ', pill(state, label)),
+      m.original ? h('div', { class: 'dim', text: m.original }) : null,
+      h('div', { class: 'sub', text: [m.year, m.network, (m.genres || []).slice(0, 3).join(', ') || null,
+        m.seasonsCount ? `${m.seasonsCount} season${m.seasonsCount === 1 ? '' : 's'}` : null, 'Not in your library'].filter(Boolean).join(' · ') }),
+      overview(m.overview),
+      dates.length ? h('div', { class: 'sdates' }, dates) : m.firstAir ? h('div', { class: 'sdates' }, h('span', { class: 'rdate' + (m.firstAir >= today ? ' main' : '') }, h('b', { text: 'Premiere' }), ' ' + fmtDate(m.firstAir, true))) : h('div', { class: 'dim', text: 'No air date yet.' }),
+      h('div', { class: 'links' }, extLinks({ imdb: m.imdb, tmdb: m.id, tmdbKind: 'tv' }),
+        m.watching ? h('a', { class: 'btn sm', href: '#/soon/watching', title: 'Open your Coming Soon watch list' }, icon('eye'), 'Watch list') : null),
+      h('div', { class: 'matchline' }, refresh, watchBtn, trackBtn))));
+    if (m.error) c.append(h('div', { class: 'note warn', text: m.error }));
+    if ((m.seasons || []).length) c.append(h('div', { class: 'panel' }, h('h2', { text: 'Seasons' }), h('table', { class: 'tmdbseasons' }, h('tbody', {},
+      m.seasons.map(s => h('tr', {}, h('td', { text: s.season === 0 ? 'Specials' : (s.name || 'Season ' + s.season) }),
+        h('td', { class: 'dim', text: s.episodes ? `${s.episodes} episode${s.episodes === 1 ? '' : 's'}` : '' }),
+        h('td', { class: 'dim', text: s.air ? fmtDate(s.air, false) : 'No date yet' })))))));
+  }
+
   async function pageMovie(c, key, live) {
     const m = await api('/api/movies/' + encodeURIComponent(key));
     if (!live()) return;
@@ -1451,7 +1496,7 @@
           ? [['In theaters', x.theatrical], ['Digital', x.digital]].filter(v => v[1]).map(([k, v]) => h('span', { class: 'rdate' }, h('b', { text: k }), ' ' + fmtDate(v, false)))
           : [h('span', { class: 'rdate main' }, h('b', { text: x.dateKind || 'Premiere' }), ' ' + fmtDate(x.date, false))];
         return h('div', { class: 'srow watching' }, p, h('div', { class: 'sbody' },
-          h('div', { class: 'stitle' }, h('a', { href: `https://www.themoviedb.org/${x.kind}/${x.id}`, target: '_blank', rel: 'noopener noreferrer', text: x.title }), x.year ? h('span', { class: 'ep', text: ' ' + x.year }) : null,
+          h('div', { class: 'stitle' }, h('a', { href: (x.kind === 'tv' ? '#/tmdbshow/' : '#/tmdbmovie/') + x.id, title: 'Details', text: x.title }), x.year ? h('span', { class: 'ep', text: ' ' + x.year }) : null,   // 2.5.0: watch-list titles open their own page
             ' ', x.available ? pill('missing', 'Out now, not in Plex') : pill('upcoming', x.kind === 'movie' ? 'Movie' : 'TV')),
           h('div', { class: 'sdates' }, dates), x.network ? h('div', { class: 'stags' }, h('span', { class: 'tagx', text: x.network })) : null),
           h('div', { class: 'sact' }, h('button', { class: 'btn sm', onclick: () => act(x, '/api/upcoming/watch', { kind: x.kind, id: x.id, on: false }, () => { d.watching = d.watching.filter(y => y !== x); const it = d.items.find(y => y.kind === x.kind && y.id === x.id); if (it) it.watching = false; toast(`Stopped watching for ${x.title}.`); }) }, icon('x'), 'Stop watching')));
@@ -1622,7 +1667,7 @@
       .map(p => ({ id: x.id, collection: x.name, title: p.title, release: p.release || '', tmdbId: p.tmdbId })));
     // Titles from your Coming Soon watch list that are out now but not in Plex
     for (const w of d.watching || []) {
-      if (w.kind === 'tv') eps.push({ href: '#/soon/watching', show: w.title, s: 0, e: 0, epText: w.dateKind || 'Premiere', title: 'From your Coming Soon watch list' + (w.network ? ' · ' + w.network : ''), air: w.date || '' });
+      if (w.kind === 'tv') eps.push({ href: '#/tmdbshow/' + w.id, show: w.title, s: 0, e: 0, epText: w.dateKind || 'Premiere', title: 'From your Coming Soon watch list' + (w.network ? ' · ' + w.network : ''), air: w.date || '' });
       else movies.push({ colHref: '#/soon/watching', collection: 'Coming Soon watch list', title: w.title, release: w.date || '', tmdbId: w.id });
     }
     const M = ui.missing;
@@ -1682,6 +1727,9 @@
         sizeSel.addEventListener('change', () => { M.size = +sizeSel.value; store.set('mediarr.missingSize', String(M.size)); M.page = { episodes: 1, movies: 1 }; draw(); });
         out.append(h('div', { class: 'pager' },
           h('span', { class: 'count', text: `Showing ${(page - 1) * M.size + 1}–${Math.min(page * M.size, total)} of ${total}` }),
+          // 2.5.0: the whole list (not just this page or search) as a spreadsheet
+          h('a', { class: 'btn sm', href: '/api/missing.csv?kind=' + (tab === 'movies' ? 'movies' : 'tv'), download: tab === 'movies' ? 'blockbustarr-missing-movies.csv' : 'blockbustarr-missing-tv.csv',
+            title: 'Download the whole missing list as a CSV spreadsheet' }, icon('download'), 'Export CSV'),
           h('span', { class: 'sp' }),
           h('button', { class: 'btn sm', disabled: page === 1, 'aria-label': 'First page', onclick: () => go(1) }, '«'),
           h('button', { class: 'btn sm', disabled: page === 1, 'aria-label': 'Previous page', onclick: () => go(page - 1) }, '‹'),

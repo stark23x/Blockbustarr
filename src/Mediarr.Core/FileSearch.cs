@@ -137,7 +137,7 @@ public static class FileSearch
     static string Human(long b) => b <= 0 ? "" : b >= 1L << 30 ? (b / (double)(1L << 30)).ToString("0.00", CultureInfo.InvariantCulture) + " GB" : (b / (double)(1L << 20)).ToString("0", CultureInfo.InvariantCulture) + " MB";
 
     /// <summary>CSV field, quoted when needed; a leading = + - @ is defused so spreadsheets don't treat it as a formula.</summary>
-    static string Csv(string? v)
+    public static string Csv(string? v)
     {
         v ??= "";
         if (v.Length > 0 && "=+-@\t\r".Contains(v[0])) v = "'" + v;
